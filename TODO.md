@@ -4,6 +4,9 @@
 
 ## v0.13.0
 
+- Benchmarking
+  - Test error condition too
+
 - Documentation
   - Validation
     - Differences vs. `pydantic`?

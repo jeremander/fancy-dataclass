@@ -95,13 +95,24 @@ dependencies = [
 ]
 
 [tool.hatch.envs.test.scripts]
-test = "pytest {args:tests}"
-test-debug = "pytest --pdb {args:tests}"
+test = "pytest --ignore tests/benchmark {args:tests}"
+test-debug = "pytest --ignore tests/benchmark --pdb {args:tests}"
 cov-report = ["- coverage combine", "coverage report", "coverage html"]
 cov = ["test", "cov-report"]
 
 [[tool.hatch.envs.test.matrix]]
 python = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+
+[tool.hatch.envs.bench]
+dependencies = [
+    "pydantic >= 2.12",
+    "pytest",
+    "pytest-benchmark",
+]
+
+[tool.hatch.envs.bench.scripts]
+bench = "pytest tests/benchmark --benchmark-group-by func,param:data,param:test_func -o addopts='--verbose' {args:}"
+# other helpful arguments include: --benchmark-disable-gc --benchmark-save bench
 
 [tool.hatch.envs.badge]
 dependencies = [
