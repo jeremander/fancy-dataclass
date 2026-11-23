@@ -266,9 +266,10 @@ class DictDataclass(ValidatedDataclass, validate=True):
 
     @staticmethod
     def _from_dict_value_convertible(tp: type['DictDataclass'], val: Any) -> Any:
-        if isinstance(val, tp):  # already converted from a dict
-            return val
-        if not isinstance(val, dict):
+        if (
+            isinstance(val, tp)  # already converted from a dict
+            or (not isinstance(val, dict))
+        ):
             return val
         # otherwise, convert from a dict
         return tp.from_dict(val)
@@ -293,16 +294,6 @@ class DictDataclass(ValidatedDataclass, validate=True):
         if (_TYPE_ALIAS_TYPE is not None) and (ttp is _TYPE_ALIAS_TYPE):
             # Python 3.12 'type' keyword wraps the type in a TypeAliasType
             return cls._from_dict_value(tp.__value__, val)  # type: ignore[attr-defined]
-        if issubclass_safe(tp, list):
-            # class may inherit from list[T], so get the parent class
-            assert hasattr(tp, '__orig_bases__')
-            for base in tp.__orig_bases__:
-                origin_type = _get_origin_cached(base)
-                if origin_type and issubclass_safe(origin_type, list):
-                    with suppress(TypeError, ValueError):
-                        # coerce an arbitrary list to the subclass
-                        subtype = get_args(base)[0]
-                        return tp([convert_val(subtype, elt) for elt in val])
         origin_type = _get_origin_cached(tp)
         if origin_type is None:  # basic class or type
             if ttp is TypeVar:  # type: ignore[comparison-overlap]
@@ -315,6 +306,16 @@ class DictDataclass(ValidatedDataclass, validate=True):
                 return tp(*val)
             if issubclass(tp, dict):
                 return tp(val)
+            if issubclass(tp, list):
+                # class may inherit from list[T], so get the parent class
+                assert hasattr(tp, '__orig_bases__')
+                for base in tp.__orig_bases__:
+                    origin_type = _get_origin_cached(base)
+                    if origin_type and issubclass_safe(origin_type, list):
+                        with suppress(TypeError, ValueError):
+                            # coerce an arbitrary list to the subclass
+                            subtype = get_args(base)[0]
+                            return tp([convert_val(subtype, elt) for elt in val])
             # basic data type
             return cls._from_dict_value_basic(tp, val)
         if origin_type is Literal:

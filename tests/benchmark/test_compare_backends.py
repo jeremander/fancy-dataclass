@@ -1,4 +1,9 @@
-"""Benchmark comparisons between fancy_dataclass and pydantic."""
+"""Benchmark comparisons between different serialization backends:
+
+    - fancy_dataclass
+    - pydantic
+    - marshmallow
+"""
 
 from collections.abc import Callable
 from dataclasses import dataclass
