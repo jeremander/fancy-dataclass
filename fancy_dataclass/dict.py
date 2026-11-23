@@ -294,16 +294,18 @@ class DictDataclass(ValidatedDataclass, validate=True):
             # Python 3.12 'type' keyword wraps the type in a TypeAliasType
             return cls._from_dict_value(tp.__value__, val)  # type: ignore[attr-defined]
         if issubclass_safe(tp, list):
-            # class may inherit from List[T], so get the parent class
+            # class may inherit from list[T], so get the parent class
             assert hasattr(tp, '__orig_bases__')
             for base in tp.__orig_bases__:
                 origin_type = get_origin(base)
                 if origin_type and issubclass_safe(origin_type, list):
-                    tp = base
-                    break
+                    with suppress(TypeError, ValueError):
+                        # coerce an arbitrary list to the subclass
+                        subtype = get_args(base)[0]
+                        return tp([convert_val(subtype, elt) for elt in val])
         origin_type = get_origin(tp)
         if origin_type is None:  # basic class or type
-            if ttp == TypeVar:  # type: ignore[comparison-overlap]
+            if ttp is TypeVar:  # type: ignore[comparison-overlap]
                 # can't refer to instantiated type, so we assume a basic data type
                 # this limitation means we can only use TypeVar for basic types
                 return val
@@ -317,18 +319,18 @@ class DictDataclass(ValidatedDataclass, validate=True):
             return cls._from_dict_value_basic(tp, val)
         # compound data type
         args = get_args(tp)
-        if origin_type is list:
+        if issubclass_safe(origin_type, list):
             subtype = args[0]
-            return [convert_val(subtype, elt) for elt in val]
-        if origin_type is dict:
+            return origin_type([convert_val(subtype, elt) for elt in val])
+        if issubclass_safe(origin_type, dict):
             (keytype, valtype) = args
-            return {convert_val(keytype, k): convert_val(valtype, v) for (k, v) in val.items()}
-        if origin_type is tuple:
+            return origin_type({convert_val(keytype, k): convert_val(valtype, v) for (k, v) in val.items()})
+        if issubclass_safe(origin_type, tuple):
             subtypes = args
             if subtypes[-1] == Ellipsis:  # treat it like a list
                 subtype = subtypes[0]
-                return tuple(convert_val(subtype, elt) for elt in val)
-            return tuple(convert_val(subtype, elt) for (subtype, elt) in zip(args, val))
+                return origin_type(convert_val(subtype, elt) for elt in val)
+            return origin_type(convert_val(subtype, elt) for (subtype, elt) in zip(args, val))
         if origin_type is Literal:
             for basic_type in [int, str]:
                 # subclasses of basic types fail to type-check against Literal values, but we will be more permissive by
@@ -337,11 +339,9 @@ class DictDataclass(ValidatedDataclass, validate=True):
                     return basic_type(val)
         if type_is_union(tp):
             for subtype in args:
-                try:
+                with suppress(Exception):
                     # NB: will resolve to the first valid type in the Union
                     return convert_val(subtype, val)
-                except Exception:  # noqa: BLE001, S112
-                    continue
         elif issubclass_safe(origin_type, DictDataclass):
             return cls._from_dict_value_convertible(origin_type, val)
         elif issubclass_safe(origin_type, Iterable):  # arbitrary iterable

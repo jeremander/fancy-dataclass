@@ -1,7 +1,7 @@
 from dataclasses import MISSING, InitVar, dataclass, field, make_dataclass
 import re
 import sys
-from typing import Annotated, Any, ClassVar, Optional, TypeAlias
+from typing import Annotated, Any, ClassVar, Optional, TypeAlias, TypeVar
 
 import pytest
 from typing_extensions import Doc
@@ -12,6 +12,9 @@ from fancy_dataclass.utils import FieldTypeValidationError, MissingRequiredField
 from fancy_dataclass.validate import ValidatedDataclass, ValidatedDataclassSettings
 
 from . import raises_field_type_err
+
+
+T = TypeVar('T')
 
 
 @dataclass
@@ -696,6 +699,24 @@ def test_typealias() -> None:
         obj = cls(1)  # type: ignore[call-arg]
         assert obj.to_dict() == {'x': 1}
         assert cls.from_dict(obj.to_dict()) == obj
+
+def test_list_subclass() -> None:
+    """Tests a field whose type is a subclass of list."""
+    d = {'xs': [1]}
+    class IntList(list[int]):
+        pass
+    @dataclass
+    class DC1(DictDataclass):
+        xs: IntList
+    obj = DC1(IntList([1]))
+    _test_dict_round_trip(obj, d)
+    class GenericList(list[T]):
+        pass
+    @dataclass
+    class DC2(DictDataclass):
+        xs: GenericList[int]
+    obj = DC2(GenericList([1]))
+    _test_dict_round_trip(obj, d)
 
 @pytest.mark.parametrize('class_validate', [False, True])
 @pytest.mark.parametrize('field_validate', [None, False, True])
