@@ -317,34 +317,35 @@ class DictDataclass(ValidatedDataclass, validate=True):
                 return tp(val)
             # basic data type
             return cls._from_dict_value_basic(tp, val)
-        # compound data type
-        args = get_args(tp)
-        if issubclass_safe(origin_type, list):
-            subtype = args[0]
-            return origin_type([convert_val(subtype, elt) for elt in val])
-        if issubclass_safe(origin_type, dict):
-            (keytype, valtype) = args
-            return origin_type({convert_val(keytype, k): convert_val(valtype, v) for (k, v) in val.items()})
-        if issubclass_safe(origin_type, tuple):
-            subtypes = args
-            if subtypes[-1] == Ellipsis:  # treat it like a list
-                subtype = subtypes[0]
-                return origin_type(convert_val(subtype, elt) for elt in val)
-            return origin_type(convert_val(subtype, elt) for (subtype, elt) in zip(args, val))
         if origin_type is Literal:
             for basic_type in [int, str]:
                 # subclasses of basic types fail to type-check against Literal values, but we will be more permissive by
                 # coercing the value here
                 if isinstance(val, basic_type):
                     return basic_type(val)
+        # compound data type
         if type_is_union(tp):
+            args = get_args(tp)
             for subtype in args:
                 with suppress(Exception):
                     # NB: will resolve to the first valid type in the Union
                     return convert_val(subtype, val)
-        elif issubclass_safe(origin_type, DictDataclass):
+        elif issubclass(origin_type, DictDataclass):
             return cls._from_dict_value_convertible(origin_type, val)
-        elif issubclass_safe(origin_type, Iterable):  # arbitrary iterable
+        elif issubclass(origin_type, Iterable):
+            args = get_args(tp)
+            if issubclass(origin_type, list):
+                subtype = args[0]
+                return origin_type([convert_val(subtype, elt) for elt in val])
+            if issubclass(origin_type, dict):
+                (keytype, valtype) = args
+                return origin_type({convert_val(keytype, k): convert_val(valtype, v) for (k, v) in val.items()})
+            if issubclass(origin_type, tuple):
+                subtypes = args
+                if subtypes[-1] == Ellipsis:  # treat it like a list
+                    subtype = subtypes[0]
+                    return origin_type(convert_val(subtype, elt) for elt in val)
+                return origin_type(convert_val(subtype, elt) for (subtype, elt) in zip(args, val))
             subtype = args[0]
             return type(val)(convert_val(subtype, elt) for elt in val)
         return val
