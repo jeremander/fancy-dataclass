@@ -89,9 +89,9 @@ all = ["run-ruff", "run-vermin", "run-pyrefly", "run-mypy", "run-loc-summarize"]
 
 [tool.hatch.envs.test]
 dependencies = [
-    "numpy",
-    "pytest",
-    "pytest-cov",
+  "numpy",
+  "pytest",
+  "pytest-cov",
 ]
 
 [tool.hatch.envs.test.scripts]
@@ -105,9 +105,10 @@ python = ["3.10", "3.11", "3.12", "3.13", "3.14"]
 
 [tool.hatch.envs.bench]
 dependencies = [
-    "pydantic >= 2.12",
-    "pytest",
-    "pytest-benchmark",
+  "marshmallow >= 4.0",
+  "pydantic >= 2.12",
+  "pytest",
+  "pytest-benchmark",
 ]
 
 [tool.hatch.envs.bench.scripts]
