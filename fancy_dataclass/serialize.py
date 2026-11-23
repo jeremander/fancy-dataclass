@@ -53,7 +53,7 @@ def from_dict_value_basic(tp: type, val: Any) -> Any:
     Returns:
         Converted value"""
     if issubclass(tp, str) and isinstance(val, str):
-        return tp(val)  # type: ignore[call-arg]
+        return tp(val)  # pyrefly: ignore[unnecessary-type-conversion]
     if issubclass(tp, float):
         # NOTE: we do not coerce int to float
         return val if isinstance(val, Integral) else tp(val)

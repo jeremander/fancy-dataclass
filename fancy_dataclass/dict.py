@@ -389,7 +389,6 @@ class DictDataclass(ValidatedDataclass, validate=True):
             Keyword args for the class constructor"""
         check_dataclass(cls)
         kwargs = {}
-        bases = cls.mro()
         fields = get_dataclass_fields(cls, include_all=True)
         flattened_field_names = cls._get_flattened_field_names()
         field_key_map = cls._get_field_key_map()
@@ -409,15 +408,9 @@ class DictDataclass(ValidatedDataclass, validate=True):
             else:
                 key = field_key_map[fld.name][0]
                 if key in data:
-                    # field may be defined in the dataclass itself or one of its ancestor dataclasses
-                    for base in bases:
-                        with suppress(AttributeError, KeyError):
-                            field_type = _dataclass_field_type_cached(base, fld.name)
-                            kwargs[fld.name] = cls._from_dict_value(field_type, data[key])
-                            consumed_keys.add(key)
-                            break
-                    else:
-                        raise ValueError(f'could not locate field {fld.name!r}')
+                    field_type = _dataclass_field_type_cached(cls, fld.name)  # type: ignore[arg-type]
+                    kwargs[fld.name] = cls._from_dict_value(field_type, data[key])
+                    consumed_keys.add(key)
                 elif fld.default == dataclasses.MISSING:
                     if fld.default_factory == dataclasses.MISSING:
                         val = cls._get_missing_value(fld)
