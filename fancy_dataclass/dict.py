@@ -23,8 +23,8 @@ from fancy_dataclass.mixin import DataclassMixin
 from fancy_dataclass.settings import FieldSettings, MixinSettings
 from fancy_dataclass.utils import (
     MissingRequiredFieldError,
+    _dataclass_field_type_cached,
     check_dataclass,
-    dataclass_field_type,
     fully_qualified_class_name,
     get_dataclass_fields,
     issubclass_safe,
@@ -365,7 +365,7 @@ class DictDataclass(ValidatedDataclass, validate=True):
         for fld in get_dataclass_fields(cls, include_all=True):
             settings = cls._dict_dataclass_field_settings(fld.name)
             if fld.name in flattened_field_names:
-                tp = dataclass_field_type(cls, fld.name)  # type: ignore[arg-type]
+                tp = _dataclass_field_type_cached(cls, fld.name)  # type: ignore[arg-type]
                 assert issubclass(tp, DictDataclass)
                 inner_map = tp._get_field_key_map()
                 inner_names = [name for names in inner_map.values() for name in names]
@@ -397,7 +397,7 @@ class DictDataclass(ValidatedDataclass, validate=True):
                 continue
             if get_origin(fld.type) is ClassVar:  # ignore ClassVars
                 continue
-            tp = dataclass_field_type(cls, fld.name)  # type: ignore[arg-type]
+            tp = _dataclass_field_type_cached(cls, fld.name)  # type: ignore[arg-type]
             if fld.name in flattened_field_names:
                 assert issubclass(tp, DictDataclass)
                 d2 = {key: data[key] for key in field_key_map.get(fld.name, []) if (key in data)}
@@ -409,7 +409,7 @@ class DictDataclass(ValidatedDataclass, validate=True):
                     # field may be defined in the dataclass itself or one of its ancestor dataclasses
                     for base in bases:
                         with suppress(AttributeError, KeyError):
-                            field_type = dataclass_field_type(base, fld.name)
+                            field_type = _dataclass_field_type_cached(base, fld.name)
                             kwargs[fld.name] = cls._from_dict_value(field_type, data[key])
                             consumed_keys.add(key)
                             break

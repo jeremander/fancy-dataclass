@@ -64,11 +64,14 @@ pre-publish = [
 
 [tool.hatch.envs.lint]
 dependencies = [
+  "marshmallow >= 4.0",
   "mypy >= 2.4",
   "numpy",
+  "pydantic >= 2.12",
   "py-gadzooks >= 0.2.9",
   "pyrefly >= 1.4",
   "pytest",
+  "pytest-benchmark",
   "ruff >= 0.16",
   "vermin >= 1.6",
 ]
@@ -95,8 +98,8 @@ dependencies = [
 ]
 
 [tool.hatch.envs.test.scripts]
-test = "pytest --ignore tests/benchmark {args:tests}"
-test-debug = "pytest --ignore tests/benchmark --pdb {args:tests}"
+test = "pytest {args:tests}"
+test-debug = "pytest --pdb {args:tests}"
 cov-report = ["- coverage combine", "coverage report", "coverage html"]
 cov = ["test", "cov-report"]
 
@@ -147,7 +150,7 @@ exclude_lines = [
 tag_format = "v$major.$minor.$patch"
 
 [tool.pytest.ini_options]
-addopts = "--verbose --cov=fancy_dataclass --cov=tests"
+addopts = "--ignore tests/benchmark --verbose --cov=fancy_dataclass --cov=tests"
 
 [tool.mypy]
 # exclude = ["docs/", "scripts/", "site/", "tmp.*"]

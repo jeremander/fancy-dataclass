@@ -18,7 +18,7 @@ from fancy_dataclass.serialize import (
     to_dict_value_basic,
 )
 from fancy_dataclass.settings import MixinSettings
-from fancy_dataclass.utils import AnyIO, dataclass_field_type, issubclass_safe
+from fancy_dataclass.utils import AnyIO, _dataclass_field_type_cached, issubclass_safe
 
 
 ####################
@@ -176,7 +176,7 @@ class TOMLDataclass(
                 _add_comments_to_doc(comment_elts, doc)
                 doc.add(_none_value_to_comment(key))
                 continue
-            tp = dataclass_field_type(cls, key)  # type: ignore[arg-type]
+            tp = _dataclass_field_type_cached(cls, key)
             if issubclass_safe(tp, TOMLDataclass):
                 val = _dict_to_toml_table(tp._dict_to_document(val))  # type: ignore[attr-defined]
             else:

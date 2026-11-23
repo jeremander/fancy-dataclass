@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from contextlib import suppress
 import dataclasses
 from dataclasses import MISSING, Field, is_dataclass
+from functools import cache
 import importlib
 import inspect
 from pathlib import Path
@@ -481,6 +482,10 @@ def dataclass_field_type(cls: DataclassType, name: str) -> type:
             return eval_type_str(field_type_str)
     except KeyError:
         raise AttributeError(f'type {get_type_name(cls)} has no dataclass field {name!r}') from None
+
+@cache
+def _dataclass_field_type_cached(cls: DataclassType, name: str) -> type:
+    return dataclass_field_type(cls, name)
 
 # VALIDATION
 
