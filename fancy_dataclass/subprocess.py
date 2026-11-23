@@ -1,13 +1,13 @@
 from collections.abc import Sequence
 from dataclasses import Field, dataclass
 import subprocess
-from typing import Any, ClassVar, Optional, cast, get_origin
+from typing import Any, ClassVar, Optional, cast
 
 from typing_extensions import override
 
 from fancy_dataclass.mixin import DataclassMixin
 from fancy_dataclass.settings import FieldSettings, MixinSettings
-from fancy_dataclass.utils import get_dataclass_fields, obj_class_name
+from fancy_dataclass.utils import _get_origin_cached, get_dataclass_fields, obj_class_name
 
 
 ############
@@ -69,7 +69,7 @@ class SubprocessDataclassFieldSettings(FieldSettings):
                 raise ValueError('cannot set both subproc_repeat=True and subproc_positional=True')
 
     def _should_exclude_field(self, fld: Field[Any]) -> bool:
-        if get_origin(fld.type) is ClassVar:
+        if _get_origin_cached(fld.type) is ClassVar:  # type: ignore[arg-type]
             # by default, exclude fields associated with the class rather than the instance
             return self.subproc_exclude is not False
         return self.subproc_exclude is True

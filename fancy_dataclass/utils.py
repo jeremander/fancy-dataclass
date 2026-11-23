@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from contextlib import suppress
 import dataclasses
 from dataclasses import MISSING, Field, is_dataclass
-from functools import cache
+from functools import cache, lru_cache
 import importlib
 import inspect
 from pathlib import Path
@@ -194,6 +194,10 @@ def get_type_name(tp: TypeLike) -> str:
 
 _UNION_TYPES = [Union, types.UnionType] if hasattr(types, 'UnionType') else [Union]  # novermin
 
+@lru_cache(maxsize=10_000)
+def _get_origin_cached(tp: Any) -> Any:
+    return get_origin(tp)
+
 def type_is_union(tp: TypeLike) -> bool:
     """Determines if a type is a Union type.
 
@@ -202,7 +206,7 @@ def type_is_union(tp: TypeLike) -> bool:
 
     Returns:
         True if the type is a Union"""
-    origin_type = get_origin(tp)
+    origin_type = _get_origin_cached(tp)
     return origin_type in _UNION_TYPES
 
 def type_is_optional(tp: TypeLike) -> bool:
@@ -213,7 +217,7 @@ def type_is_optional(tp: TypeLike) -> bool:
 
     Returns:
         True if the type is Optional"""
-    origin_type = get_origin(tp)
+    origin_type = _get_origin_cached(tp)
     args = get_args(tp)
     return (origin_type in _UNION_TYPES) and (type(None) in args)
 
@@ -225,7 +229,7 @@ def type_is_classvar(tp: TypeLike) -> bool:
 
     Returns:
         True if the type is a ClassVar"""
-    return get_origin(tp) is ClassVar
+    return _get_origin_cached(tp) is ClassVar
 
 def get_annotated_elements(tp: TypeLike) -> Optional[tuple[TypeLike, tuple[Any, ...]]]:
     """If the given type is Annotated, returns the wrapped type and a tuple of additional annotated elements.
@@ -236,7 +240,7 @@ def get_annotated_elements(tp: TypeLike) -> Optional[tuple[TypeLike, tuple[Any, 
     Returns:
         A tuple (wrapped type, extra elements) if `tp` is `Annotated`, otherwise `None`
     Otherwise, returns None."""
-    if get_origin(tp) is not Annotated:
+    if _get_origin_cached(tp) is not Annotated:
         return None
     args = get_args(tp)
     return (args[0], args[1:])
@@ -281,8 +285,8 @@ def _is_subtype(tp1: type, tp2: type) -> bool:
     # TODO: make this more complete
     if tp2 is Any:
         return True
-    origin1 = get_origin(tp1)
-    origin2 = get_origin(tp2)
+    origin1 = _get_origin_cached(tp1)
+    origin2 = _get_origin_cached(tp2)
     if origin1 in _UNION_TYPES:
         return all(_is_subtype(arg, tp2) for arg in get_args(tp1))
     if origin2 in _UNION_TYPES:

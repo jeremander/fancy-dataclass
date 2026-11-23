@@ -3,7 +3,7 @@ from datetime import datetime
 from io import IOBase, StringIO
 import json
 from json import JSONEncoder
-from typing import IO, Any, cast, get_args, get_origin
+from typing import IO, Any, cast, get_args
 
 from typing_extensions import Self, override
 
@@ -14,7 +14,7 @@ from fancy_dataclass.serialize import (
     from_dict_value_basic,
     to_dict_value_basic,
 )
-from fancy_dataclass.utils import AnyIO, get_type_name, issubclass_safe
+from fancy_dataclass.utils import AnyIO, _get_origin_cached, get_type_name, issubclass_safe
 
 
 ####################
@@ -170,7 +170,7 @@ class JSONDataclass(DictFileSerializableDataclass, JSONSerializable):
     @override
     def _from_dict_value(cls, tp: type, val: Any) -> Any:
         # customize behavior for JSONSerializable
-        origin_type = get_origin(tp)
+        origin_type = _get_origin_cached(tp)
         convert_val = cls._from_dict_value
         if (origin_type is None) and _is_namedtuple_type(tp) and isinstance(val, dict):
             # namedtuple: convert from dict whose keys are field names

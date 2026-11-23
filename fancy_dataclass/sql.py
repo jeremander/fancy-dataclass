@@ -11,7 +11,6 @@ from typing import (
     Union,
     cast,
     get_args,
-    get_origin,
 )
 
 from sqlalchemy import Boolean, Column, DateTime, Integer, LargeBinary, Numeric, PickleType, String, Table
@@ -20,7 +19,7 @@ from typing_extensions import dataclass_transform
 
 from fancy_dataclass.mixin import DataclassMixin
 from fancy_dataclass.settings import FieldSettings
-from fancy_dataclass.utils import issubclass_safe, safe_dict_update
+from fancy_dataclass.utils import _get_origin_cached, issubclass_safe, safe_dict_update
 
 
 T = TypeVar('T')
@@ -54,7 +53,7 @@ def get_column_type(tp: type) -> type:
 
 def _get_base_type_for_field_type(field_type: Any) -> type:
     """Unwraps a compound type wrapping a base type."""
-    origin = get_origin(field_type)
+    origin = _get_origin_cached(field_type)
     if origin:  # compound type
         if origin in [Annotated, Union]:  # use the type of the first argument
             # column should be nullable by default if the type is optional

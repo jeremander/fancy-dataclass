@@ -14,7 +14,6 @@ from typing import (
     TypeVar,
     cast,
     get_args,
-    get_origin,
 )
 
 from typing_extensions import Self, override
@@ -24,6 +23,7 @@ from fancy_dataclass.settings import FieldSettings, MixinSettings
 from fancy_dataclass.utils import (
     MissingRequiredFieldError,
     _dataclass_field_type_cached,
+    _get_origin_cached,
     check_dataclass,
     fully_qualified_class_name,
     get_dataclass_fields,
@@ -297,13 +297,13 @@ class DictDataclass(ValidatedDataclass, validate=True):
             # class may inherit from list[T], so get the parent class
             assert hasattr(tp, '__orig_bases__')
             for base in tp.__orig_bases__:
-                origin_type = get_origin(base)
+                origin_type = _get_origin_cached(base)
                 if origin_type and issubclass_safe(origin_type, list):
                     with suppress(TypeError, ValueError):
                         # coerce an arbitrary list to the subclass
                         subtype = get_args(base)[0]
                         return tp([convert_val(subtype, elt) for elt in val])
-        origin_type = get_origin(tp)
+        origin_type = _get_origin_cached(tp)
         if origin_type is None:  # basic class or type
             if ttp is TypeVar:  # type: ignore[comparison-overlap]
                 # can't refer to instantiated type, so we assume a basic data type
@@ -396,7 +396,8 @@ class DictDataclass(ValidatedDataclass, validate=True):
         for fld in fields:
             if not fld.init:  # ignore fields where init=False
                 continue
-            if get_origin(fld.type) is ClassVar:  # ignore ClassVars
+            # ignore ClassVars
+            if _get_origin_cached(fld.type) is ClassVar:  # type: ignore[arg-type]
                 continue
             tp = _dataclass_field_type_cached(cls, fld.name)  # type: ignore[arg-type]
             if fld.name in flattened_field_names:
