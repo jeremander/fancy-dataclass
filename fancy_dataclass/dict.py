@@ -1,8 +1,9 @@
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextlib import suppress
 import dataclasses
 from dataclasses import Field, InitVar, dataclass
+from functools import cache, partial
 from types import NoneType
 import typing
 from typing import (
@@ -283,29 +284,31 @@ class DictDataclass(ValidatedDataclass, validate=True):
         return val
 
     @classmethod
-    def _from_dict_value(cls, tp: type, val: Any) -> Any:  # noqa: C901
-        """Given a type and a value, attempts to convert the value to the given type."""
-        convert_val = cls._from_dict_value
+    @cache
+    def _from_dict_value_cached(cls, tp: type) -> Callable[[Any], Any]:  # noqa: C901
+        convert = cls._from_dict_value_cached
+        identity = lambda val: val
         if tp in [NoneType, Any, 'typing.Any']:  # assume basic data type
-            return val
+            return identity
         if isinstance(tp, InitVar):
             tp = tp.type
         ttp = type(tp)
         if (_TYPE_ALIAS_TYPE is not None) and (ttp is _TYPE_ALIAS_TYPE):
             # Python 3.12 'type' keyword wraps the type in a TypeAliasType
-            return cls._from_dict_value(tp.__value__, val)  # type: ignore[attr-defined]
+            return cls._from_dict_value_cached(tp.__value__)  # type: ignore[attr-defined]
         origin_type = _get_origin_cached(tp)
         if origin_type is None:  # basic class or type
             if ttp is TypeVar:  # type: ignore[comparison-overlap]
                 # can't refer to instantiated type, so we assume a basic data type
                 # this limitation means we can only use TypeVar for basic types
-                return val
+                return identity
             if issubclass(tp, DictDataclass):  # handle nested DictDataclass fields
-                return cls._from_dict_value_convertible(tp, val)
+                # TODO: simplify this?
+                return partial(cls._from_dict_value_convertible, tp)
             if issubclass(tp, tuple):
-                return tp(*val)
+                return lambda val: tp(*val)
             if issubclass(tp, dict):
-                return tp(val)
+                return tp
             if issubclass(tp, list):
                 # class may inherit from list[T], so get the parent class
                 assert hasattr(tp, '__orig_bases__')
@@ -315,41 +318,55 @@ class DictDataclass(ValidatedDataclass, validate=True):
                         with suppress(TypeError, ValueError):
                             # coerce an arbitrary list to the subclass
                             subtype = get_args(base)[0]
-                            return tp([convert_val(subtype, elt) for elt in val])
+                            return lambda val: tp(list(map(convert(subtype), val)))
             # basic data type
-            return cls._from_dict_value_basic(tp, val)
+            return partial(cls._from_dict_value_basic, tp)
         if origin_type is Literal:
-            for basic_type in [int, str]:
-                # subclasses of basic types fail to type-check against Literal values, but we will be more permissive by
-                # coercing the value here
-                if isinstance(val, basic_type):
-                    return basic_type(val)
+            # subclasses of basic types fail to type-check against Literal values, but we will be more permissive by
+            # coercing the value here
+            def _from_dict_value(val: Any) -> Any:
+                for basic_type in [int, str]:
+                    if isinstance(val, basic_type):
+                        return basic_type(val)
+                return val
+            return _from_dict_value
         # compound data type
         if type_is_union(tp):
-            args = get_args(tp)
-            for subtype in args:
-                with suppress(Exception):
-                    # NB: will resolve to the first valid type in the Union
-                    return convert_val(subtype, val)
-        elif issubclass(origin_type, DictDataclass):
-            return cls._from_dict_value_convertible(origin_type, val)
-        elif issubclass(origin_type, Iterable):
+            funcs = [convert(subtype) for subtype in get_args(tp)]
+            def _from_dict_value(val: Any) -> Any:
+                for func in funcs:
+                    with suppress(Exception):
+                        # NB: will resolve to the first valid type in the Union
+                        return func(val)
+                return val
+            return _from_dict_value
+        if issubclass(origin_type, DictDataclass):
+            return partial(cls._from_dict_value_convertible, origin_type)
+        if issubclass(origin_type, Iterable):
             args = get_args(tp)
             if issubclass(origin_type, list):
                 subtype = args[0]
-                return origin_type([convert_val(subtype, elt) for elt in val])
+                return lambda val: origin_type(list(map(convert(subtype), val)))
             if issubclass(origin_type, dict):
                 (keytype, valtype) = args
-                return origin_type({convert_val(keytype, k): convert_val(valtype, v) for (k, v) in val.items()})
+                convert_key = convert(keytype)
+                convert_val = convert(valtype)
+                return lambda val: origin_type({convert_key(k): convert_val(v) for (k, v) in val.items()})
             if issubclass(origin_type, tuple):
                 subtypes = args
                 if subtypes[-1] == Ellipsis:  # treat it like a list
                     subtype = subtypes[0]
-                    return origin_type(convert_val(subtype, elt) for elt in val)
-                return origin_type(convert_val(subtype, elt) for (subtype, elt) in zip(args, val))
+                    return lambda val: origin_type(map(convert(subtype), val))
+                funcs = [convert(subtype) for subtype in args]
+                return lambda val: origin_type(func(elt) for (func, elt) in zip(funcs, val))
             subtype = args[0]
-            return type(val)(convert_val(subtype, elt) for elt in val)
-        return val
+            return lambda val: type(val)(map(convert(subtype), val))
+        return identity
+
+    @classmethod
+    def _from_dict_value(cls, tp: type, val: Any) -> Any:
+        """Given a type and a value, attempts to convert the value to the given type."""
+        return cls._from_dict_value_cached(tp)(val)
 
     @classmethod
     def _get_missing_value(cls, fld: Field[Any]) -> Any:
