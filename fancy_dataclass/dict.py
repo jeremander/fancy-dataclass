@@ -400,7 +400,7 @@ class DictDataclass(ValidatedDataclass, validate=True):
         return field_key_map
 
     @classmethod
-    def dataclass_args_from_dict(cls, data: AnyDict) -> AnyDict:
+    def _dataclass_args_from_dict(cls, data: AnyDict) -> AnyDict:
         """Given a dict of arguments, performs type conversion and/or validity checking, then returns a new dict that
         can be passed to the class's constructor.
 
@@ -479,4 +479,4 @@ class DictDataclass(ValidatedDataclass, validate=True):
             # (remove the type name before passing to the constructor)
             d2 = {key: val for (key, val) in data.items() if (key != 'type')}
             return tp.from_dict(d2, **kwargs)
-        return tp(**tp.dataclass_args_from_dict(data))
+        return tp(**tp._dataclass_args_from_dict(data))

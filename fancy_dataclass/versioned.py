@@ -233,12 +233,12 @@ class VersionedDataclass(DictDataclass):
 
     @classmethod
     @override
-    def dataclass_args_from_dict(cls, data: AnyDict) -> AnyDict:
+    def _dataclass_args_from_dict(cls, data: AnyDict) -> AnyDict:
         """Given a dict of arguments, performs type conversion and/or validity checking, then returns a new dict
         that can be passed to the class's constructor."""
         if 'version' in data:
             data = {key: val for (key, val) in data.items() if (key != 'version')}
-        return super().dataclass_args_from_dict(data)
+        return super()._dataclass_args_from_dict(data)
 
     @classmethod
     @override
