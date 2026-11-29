@@ -65,12 +65,12 @@ class DCSuppress2(DictDataclass, suppress_defaults=True):
     y: int = field(default=2, metadata={'suppress': True})
     z: int = field(default=3, metadata={'suppress': False})
 
-def test_field_key_map() -> None:
-    assert NestedComponentA._get_field_key_map() == {'a1': ['a1'], 'a2': ['a2']}
-    assert NestedComponentB._get_field_key_map() == {'b1': ['b1'], 'b2': ['b2']}
-    assert NestedComposedAB._get_field_key_map() == {'comp_a': ['comp_a'], 'comp_b': ['comp_b']}
-    assert NestedList._get_field_key_map() == {'comps': ['comps']}
-    assert FlattenedComposedAB._get_field_key_map() == {'comp_a': ['a1', 'a2'], 'comp_b': ['b1', 'b2']}
+def test_field_key_map_cached() -> None:
+    assert NestedComponentA._get_field_key_map_cached() == {'a1': ['a1'], 'a2': ['a2']}
+    assert NestedComponentB._get_field_key_map_cached() == {'b1': ['b1'], 'b2': ['b2']}
+    assert NestedComposedAB._get_field_key_map_cached() == {'comp_a': ['comp_a'], 'comp_b': ['comp_b']}
+    assert NestedList._get_field_key_map_cached() == {'comps': ['comps']}
+    assert FlattenedComposedAB._get_field_key_map_cached() == {'comp_a': ['a1', 'a2'], 'comp_b': ['b1', 'b2']}
 
 def _test_dict_round_trip(obj: DictDataclass, d: Optional[dict[str, Any]] = None) -> None:
     if d is None:

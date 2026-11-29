@@ -380,7 +380,8 @@ class DictDataclass(ValidatedDataclass, validate=True):
         raise MissingRequiredFieldError(fld.name, alias=settings.alias)
 
     @classmethod
-    def _get_field_key_map(cls) -> dict[str, list[str]]:
+    @cache
+    def _get_field_key_map_cached(cls) -> dict[str, list[str]]:
         """Gets a dict mapping from field names to the list of corresponding keys to be consumed when converting from
         a dict."""
         flattened_field_names = cls._get_flattened_field_names()
@@ -390,7 +391,7 @@ class DictDataclass(ValidatedDataclass, validate=True):
             if fld.name in flattened_field_names:
                 tp = _dataclass_field_type_cached(cls, fld.name)  # type: ignore[arg-type]
                 assert issubclass(tp, DictDataclass)
-                inner_map = tp._get_field_key_map()
+                inner_map = tp._get_field_key_map_cached()
                 inner_names = [name for names in inner_map.values() for name in names]
                 field_key_map[fld.name].extend(inner_names)
             else:
@@ -412,7 +413,7 @@ class DictDataclass(ValidatedDataclass, validate=True):
         kwargs = {}
         fields = get_dataclass_fields(cls, include_all=True)
         flattened_field_names = cls._get_flattened_field_names()
-        field_key_map = cls._get_field_key_map()
+        field_key_map = cls._get_field_key_map_cached()
         consumed_keys: set[str] = set()
         for fld in fields:
             if not fld.init:  # ignore fields where init=False
