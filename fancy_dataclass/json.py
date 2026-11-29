@@ -1,4 +1,5 @@
 from abc import abstractmethod
+from collections.abc import Callable
 from datetime import datetime
 from io import IOBase, StringIO
 import json
@@ -161,34 +162,37 @@ class JSONDataclass(DictFileSerializableDataclass, JSONSerializable):
 
     @classmethod
     @override
-    def _from_dict_value_basic(cls, tp: type, val: Any) -> Any:
+    def _from_dict_value_basic(cls, tp: type) -> Callable[[Any], Any]:
         if issubclass(tp, datetime):
-            val = tp.fromisoformat(val) if isinstance(val, str) else val
-        return super()._from_dict_value_basic(tp, from_dict_value_basic(tp, val))
+            return lambda val: tp.fromisoformat(val) if isinstance(val, str) else val
+        return from_dict_value_basic(tp)
 
     @classmethod
     @override
-    def _from_dict_value(cls, tp: type, val: Any) -> Any:
+    def _from_dict_value(cls, tp: type) -> Callable[[Any], Any]:
         # customize behavior for JSONSerializable
         origin_type = _get_origin_cached(tp)
-        convert_val = cls._from_dict_value
-        if (origin_type is None) and _is_namedtuple_type(tp) and isinstance(val, dict):
-            # namedtuple: convert from dict whose keys are field names
-            # NOTE: for now we allow extraneous keys to be present
-            vals = []
-            for key in tp._fields:  # type: ignore[attr-defined]
-                if key in val:
-                    vals.append(val[key])
-                else:
-                    raise TypeError(f'missing key {key!r} when converting dict to {get_type_name(tp)}')
-            return tp(*vals)
+        if (origin_type is None) and _is_namedtuple_type(tp):
+            def _from_dict_value(val: Any) -> Any:
+                if isinstance(val, dict):
+                    # convert from dict whose keys are field names
+                    # NOTE: for now we allow extraneous keys to be present
+                    vals = []
+                    for key in tp._fields:  # type: ignore[attr-defined]
+                        if key in val:
+                            vals.append(val[key])
+                        else:
+                            raise TypeError(f'missing key {key!r} when converting dict to {get_type_name(tp)}')
+                    return tp(*vals)
+                return tp(val)
+            return _from_dict_value
         if origin_type is dict:  # decode keys to be valid JSON
             (keytype, valtype) = get_args(tp)
-            return {
-                cls.json_key_decoder(convert_val(keytype, k)): convert_val(valtype, v)
-                for (k, v) in val.items()
-            }
-        return super()._from_dict_value(tp, val)
+            decode_key = cls.json_key_decoder
+            convert_key = cls._from_dict_value_cached(keytype)
+            convert_val = cls._from_dict_value_cached(valtype)
+            return lambda val: {decode_key(convert_key(k)): convert_val(v) for (k, v) in val.items()}
+        return super()._from_dict_value(tp)
 
 
 class JSONBaseDataclass(JSONDataclass, store_type='qualname'):

@@ -3,7 +3,7 @@ from collections.abc import Callable, Iterable
 from contextlib import suppress
 import dataclasses
 from dataclasses import Field, InitVar, dataclass
-from functools import cache, partial
+from functools import cache
 from types import NoneType
 import typing
 from typing import (
@@ -43,6 +43,22 @@ AnyDict: TypeAlias = dict[str, Any]
 StoreTypeMode: TypeAlias = Literal['off', 'name', 'qualname']
 # Python 3.12+ wraps types defined as aliases with 'type' keyword in TypeAliasType
 _TYPE_ALIAS_TYPE = getattr(typing, 'TypeAliasType', None)
+
+
+####################
+# HELPER FUNCTIONS #
+####################
+
+def _from_dict_value_convertible(tp: type['DictDataclass']) -> Callable[[Any], Any]:
+    def _from_dict_value(val: Any) -> Any:
+        if (
+            isinstance(val, tp)  # already converted from a dict
+            or (not isinstance(val, dict))
+        ):
+            return val
+        # otherwise, convert from a dict
+        return tp.from_dict(val)
+    return _from_dict_value
 
 
 ############
@@ -265,27 +281,17 @@ class DictDataclass(ValidatedDataclass, validate=True):
         full = kwargs.get('full', False)
         return self._to_dict(full)
 
-    @staticmethod
-    def _from_dict_value_convertible(tp: type['DictDataclass'], val: Any) -> Any:
-        if (
-            isinstance(val, tp)  # already converted from a dict
-            or (not isinstance(val, dict))
-        ):
-            return val
-        # otherwise, convert from a dict
-        return tp.from_dict(val)
-
     @classmethod
-    def _from_dict_value_basic(cls, tp: type, val: Any) -> Any:
-        """Given a basic type and a value, attempts to convert the value to the given type.
+    def _from_dict_value_basic(cls, tp: type) -> Callable[[Any], Any]:
+        """Given a basic type, returns a function which attempts to convert a value to the given type.
 
-        By default this will return the original value. Subclasses may override the behavior, e.g. to perform custom
+        By default this will return the identity function. Subclasses may override the behavior, e.g. to perform custom
         validation or type coercion."""
-        return val
+        return lambda val: val
 
     @classmethod
-    @cache
-    def _from_dict_value_cached(cls, tp: type) -> Callable[[Any], Any]:  # noqa: C901
+    def _from_dict_value(cls, tp: type) -> Callable[[Any], Any]:  # noqa: C901
+        """Given a type, returns a function which attempts to convert a value to that type."""
         convert = cls._from_dict_value_cached
         identity = lambda val: val
         if tp in [NoneType, Any, 'typing.Any']:  # assume basic data type
@@ -295,7 +301,7 @@ class DictDataclass(ValidatedDataclass, validate=True):
         ttp = type(tp)
         if (_TYPE_ALIAS_TYPE is not None) and (ttp is _TYPE_ALIAS_TYPE):
             # Python 3.12 'type' keyword wraps the type in a TypeAliasType
-            return cls._from_dict_value_cached(tp.__value__)  # type: ignore[attr-defined]
+            return convert(tp.__value__)  # type: ignore[attr-defined]
         origin_type = _get_origin_cached(tp)
         if origin_type is None:  # basic class or type
             if ttp is TypeVar:  # type: ignore[comparison-overlap]
@@ -303,8 +309,7 @@ class DictDataclass(ValidatedDataclass, validate=True):
                 # this limitation means we can only use TypeVar for basic types
                 return identity
             if issubclass(tp, DictDataclass):  # handle nested DictDataclass fields
-                # TODO: simplify this?
-                return partial(cls._from_dict_value_convertible, tp)
+                return _from_dict_value_convertible(tp)
             if issubclass(tp, tuple):
                 return lambda val: tp(*val)
             if issubclass(tp, dict):
@@ -320,7 +325,7 @@ class DictDataclass(ValidatedDataclass, validate=True):
                             subtype = get_args(base)[0]
                             return lambda val: tp(list(map(convert(subtype), val)))
             # basic data type
-            return partial(cls._from_dict_value_basic, tp)
+            return cls._from_dict_value_basic(tp)
         if origin_type is Literal:
             # subclasses of basic types fail to type-check against Literal values, but we will be more permissive by
             # coercing the value here
@@ -341,7 +346,7 @@ class DictDataclass(ValidatedDataclass, validate=True):
                 return val
             return _from_dict_value
         if issubclass(origin_type, DictDataclass):
-            return partial(cls._from_dict_value_convertible, origin_type)
+            return _from_dict_value_convertible(origin_type)
         if issubclass(origin_type, Iterable):
             args = get_args(tp)
             if issubclass(origin_type, list):
@@ -364,9 +369,9 @@ class DictDataclass(ValidatedDataclass, validate=True):
         return identity
 
     @classmethod
-    def _from_dict_value(cls, tp: type, val: Any) -> Any:
-        """Given a type and a value, attempts to convert the value to the given type."""
-        return cls._from_dict_value_cached(tp)(val)
+    @cache
+    def _from_dict_value_cached(cls, tp: type) -> Callable[[Any], Any]:
+        return cls._from_dict_value(tp)
 
     @classmethod
     def _get_missing_value(cls, fld: Field[Any]) -> Any:
@@ -426,7 +431,7 @@ class DictDataclass(ValidatedDataclass, validate=True):
                 key = field_key_map[fld.name][0]
                 if key in data:
                     field_type = _dataclass_field_type_cached(cls, fld.name)  # type: ignore[arg-type]
-                    kwargs[fld.name] = cls._from_dict_value(field_type, data[key])
+                    kwargs[fld.name] = cls._from_dict_value_cached(field_type)(data[key])
                     consumed_keys.add(key)
                 elif fld.default == dataclasses.MISSING:
                     if fld.default_factory == dataclasses.MISSING:

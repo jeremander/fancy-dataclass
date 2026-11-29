@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from enum import Enum
 from inspect import getfullargspec
 from io import BytesIO, StringIO, TextIOBase
@@ -43,31 +43,30 @@ def to_dict_value_basic(val: Any) -> Any:
                 return float(val)  # pyrefly: ignore[unnecessary-type-conversion]
     return val
 
-def from_dict_value_basic(tp: type, val: Any) -> Any:
-    """Converts a deserialized value to the given type.
+def from_dict_value_basic(tp: type) -> Callable[[Any], Any]:
+    """Given a type, returns a function which converts a deserialized value to that type.
 
     Args:
         tp: Target type to convert to
-        val: Deserialized value
 
     Returns:
-        Converted value"""
-    if issubclass(tp, str) and isinstance(val, str):
-        return tp(val)  # pyrefly: ignore[unnecessary-type-conversion]
+        Function converting a value to `tp`"""
+    if issubclass(tp, str):
+        return lambda val: tp(val) if isinstance(val, str) else val  # pyrefly: ignore[unnecessary-type-conversion]
     if issubclass(tp, float):
         # NOTE: we do not coerce int to float
-        return val if isinstance(val, Integral) else tp(val)
-    if issubclass(tp, Integral) and isinstance(val, Integral):
+        return lambda val: val if isinstance(val, Integral) else tp(val)
+    if issubclass(tp, Integral):
         # also handles numpy integer types
-        return tp(val)  # type: ignore[call-arg]
+        return lambda val: tp(val) if isinstance(val, Integral) else val  # type: ignore[call-arg]
     if issubclass(tp, range):
-        return tp(*val)
+        return lambda val: tp(*val)
     if issubclass(tp, (Enum, Path)):
-        return tp(val)
+        return tp
     if getattr(tp, '__name__', None) == 'ndarray':  # numpy array
         import numpy as np
-        return np.array(val)
-    return val
+        return lambda val: np.array(val)
+    return lambda val: val
 
 
 class FileSerializable:

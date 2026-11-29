@@ -1,5 +1,5 @@
 from abc import abstractmethod
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import Field, dataclass
 from io import IOBase, StringIO, TextIOBase, TextIOWrapper
 from typing import IO, Any, Optional, cast
@@ -222,8 +222,8 @@ class TOMLDataclass(
 
     @classmethod
     @override
-    def _from_dict_value_basic(cls, tp: type, val: Any) -> Any:
-        return super()._from_dict_value_basic(tp, from_dict_value_basic(tp, val))
+    def _from_dict_value_basic(cls, tp: type) -> Callable[[Any], Any]:
+        return from_dict_value_basic(tp)
 
     @classmethod
     @override

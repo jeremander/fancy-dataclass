@@ -4,6 +4,8 @@
 
 ## v0.13.0
 
+- Perf for `from_dict`
+- Explicit kwarg for `to_dict`
 - Benchmarking
   - Test error condition too
 
