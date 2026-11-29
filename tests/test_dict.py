@@ -79,6 +79,15 @@ def _test_dict_round_trip(obj: DictDataclass, d: Optional[dict[str, Any]] = None
         assert obj.to_dict() == d
     assert type(obj).from_dict(d) == obj
 
+def test_to_dict_extra_kwargs() -> None:
+    """Tests a fake keyword argument passed to to_dict."""
+    @dataclass
+    class DC(DictDataclass):
+        pass
+    obj = DC()
+    with pytest.raises(TypeError, match="unexpected keyword argument 'fake'"):
+        _ = obj.to_dict(fake=True)  # type: ignore[call-arg]
+
 def test_init_var() -> None:
     """Tests that InitVar fields are suppressed from the dict."""
     @dataclass

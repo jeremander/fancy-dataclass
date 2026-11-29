@@ -270,15 +270,14 @@ class DictDataclass(ValidatedDataclass, validate=True):
                 d[inner_key] = inner_val
         return d
 
-    def to_dict(self, **kwargs: Any) -> AnyDict:
+    def to_dict(self, *, full: bool = False) -> AnyDict:
         """Converts the object to a Python dict which, by default, suppresses values matching their dataclass defaults.
 
         Args:
-            kwargs: Keyword arguments <ul><li>`full`: if `True`, does not suppress `None` or default values</li></ul>
+            full: If `True`, does not suppress `None` or default values
 
         Returns:
             A dict whose keys match the dataclass's fields"""
-        full = kwargs.get('full', False)
         return self._to_dict(full)
 
     @classmethod
