@@ -545,31 +545,44 @@ def test_groups() -> None:
     @dataclass
     class DCGroup2(CLIDataclass):
         """Docstring for DCGroup2."""
+        # NOTE: 'help' field is ignored in favor of DCGroupXY's docstring
         xy: DCGroupXY = field(metadata={'help': 'group for x and y', 'group': 'xy group'})
     help_str = DCGroup2.make_parser().format_help()
     assert isinstance(DCGroup2.__doc__, str)
     assert DCGroup2.__doc__ in help_str
     assert re.search(r'xy group:\s+Docstring for DCGroupXY\.\s+x\s+-y Y\s+y value', help_str)
     assert DCGroup2.from_cli_args(['1']).xy == DCGroupXY(1, 2)
+    @dataclass
+    class DCGroupXY2(DCGroupXY, help_descr="Special group."):
+        """Docstring for DCGroupXY2."""
+    @dataclass
+    class DCGroup3(CLIDataclass):
+        """Docstring for DCGroup3."""
+        xy: DCGroupXY2 = field(metadata={'group': 'xy group'})
+    help_str = DCGroup3.make_parser().format_help()
+    assert isinstance(DCGroup3.__doc__, str)
+    assert DCGroup3.__doc__ in help_str
+    assert re.search(r'xy group:\s+Special group\.\s+x\s+-y Y\s+y value', help_str)
+    assert DCGroup3.from_cli_args(['1']).xy == DCGroupXY2(1, 2)
     # doubly nested group (not allowed)
     @dataclass
     class DCGroupWXY1(CLIDataclass):
         w: str
         xy: DCGroupXY = field(metadata={'group': 'xy group'})
     @dataclass
-    class DCGroup3(CLIDataclass):
+    class DCGroup4(CLIDataclass):
         wxy: DCGroupWXY1 = field(metadata={'group': 'wxy group'})
     with pytest.raises(ValueError, match='nested argument groups are not allowed'):
-        _ = DCGroup3.make_parser()
+        _ = DCGroup4.make_parser()
     # group with nested CLIDataclass is OK
     @dataclass
     class DCGroupWXY2(CLIDataclass):
         w: str = field(metadata={'help': 'w value'})
         xy: DCGroupXY
     @dataclass
-    class DCGroup4(CLIDataclass):
+    class DCGroup5(CLIDataclass):
         wxy: DCGroupWXY2 = field(metadata={'group': 'wxy group'})
-    help_str = DCGroup4.make_parser().format_help()
+    help_str = DCGroup5.make_parser().format_help()
     assert re.search('wxy group', help_str)
     assert re.search(r'w\s+w value\s+x\s+-y Y\s+y value', help_str)
 
