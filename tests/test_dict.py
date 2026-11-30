@@ -18,6 +18,10 @@ T = TypeVar('T')
 
 
 @dataclass
+class SimpleDC(DictDataclass):
+    x: int = 1
+
+@dataclass
 class NestedComponentA(DictDataclass):
     a1: int
     a2: float
@@ -79,14 +83,16 @@ def _test_dict_round_trip(obj: DictDataclass, d: Optional[dict[str, Any]] = None
         assert obj.to_dict() == d
     assert type(obj).from_dict(d) == obj
 
-def test_to_dict_extra_kwargs() -> None:
+@pytest.mark.parametrize('full', [False, True])
+@pytest.mark.parametrize('include_extra', [False, True])
+def test_to_dict_extra_kwargs(full: bool, include_extra: bool) -> None:
     """Tests a fake keyword argument passed to to_dict."""
-    @dataclass
-    class DC(DictDataclass):
-        pass
-    obj = DC()
-    with pytest.raises(TypeError, match="unexpected keyword argument 'fake'"):
-        _ = obj.to_dict(fake=True)  # type: ignore[call-arg]
+    obj = SimpleDC()
+    d = {'x': 1} if full else {}
+    kwargs = {'full': full}
+    if include_extra:
+        kwargs['fake'] = True
+    assert obj.to_dict(**kwargs) == d
 
 def test_init_var() -> None:
     """Tests that InitVar fields are suppressed from the dict."""
