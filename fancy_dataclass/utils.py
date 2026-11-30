@@ -1,7 +1,7 @@
 """Various utility functions and classes."""
 
 import collections.abc
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextlib import suppress
 import dataclasses
 from dataclasses import MISSING, Field, is_dataclass
@@ -493,23 +493,38 @@ def _dataclass_field_type_cached(cls: DataclassType, name: str) -> type:
 
 # VALIDATION
 
+@cache
+def _validate_dataclass_field_cached(
+    cls: type,
+    field_type: TypeLike,
+    field_name: str,
+    is_default: bool,
+) -> Callable[[Any], None]:
+    tp = get_args(field_type)[0] if type_is_classvar(field_type) else field_type
+    if isinstance(tp, str):
+        tp = eval_type_str(tp)
+    def _validate(value: Any) -> None:
+        try:
+            _check_type(value, tp)
+        except TypeValidationError as e:
+            kwargs: dict[str, Any] = {'is_default': is_default}
+            if e.__cause__:
+                kwargs['msg'] = str(e.__cause__)
+            raise FieldTypeValidationError(cls, field_name, tp, value, **kwargs) from e
+    if is_default:
+        def _validate_default(value: Any) -> None:
+            if type(value).__name__ == 'FieldInfo':
+                # Guard against the convention of using `Field(...)` as the default value for a `pydantic` field.
+                # In this case the default value is a `FieldInfo` instead of an actual default value, so we return here,
+                # leaving the validation to `pydantic` itself.
+                # TODO: eventually drop support for this, requiring users to switch to the `Annotated` convention for
+                # field metadata, see: https://pydantic.dev/docs/validation/2.7/concepts/fields/#using-annotated
+                return
+            _validate(value)
+        return _validate_default
+    return _validate
+
 def _validate_dataclass_field(cls: type, fld: Field[Any], value: Any, *, is_default: bool = False) -> None:
     """Given a dataclass type, Field object, and field value, checks if the value matches the expected type.
     If not, raises a [`FieldTypeValidationError`][fancy_dataclass.utils.FieldTypeValidationError]."""
-    tp = get_args(fld.type)[0] if type_is_classvar(fld.type) else fld.type
-    if isinstance(tp, str):
-        tp = eval_type_str(tp)
-    if is_default and (type(value).__name__ == 'FieldInfo'):
-        # Guard against the convention of using `Field(...)` as the default value for a `pydantic` field.
-        # In this case the default value is a `FieldInfo` instead of an actual default value, so we return here,
-        # leaving the validation to `pydantic` itself.
-        # TODO: eventually drop support for this, requiring users to switch to the `Annotated` convention for field
-        # metadata, see: https://pydantic.dev/docs/validation/2.7/concepts/fields/#using-annotated
-        return
-    try:
-        _check_type(value, tp)
-    except TypeValidationError as e:
-        kwargs: dict[str, Any] = {'is_default': is_default}
-        if e.__cause__:
-            kwargs['msg'] = str(e.__cause__)
-        raise FieldTypeValidationError(cls, fld.name, tp, value, **kwargs) from e
+    _validate_dataclass_field_cached(cls, fld.type, fld.name, is_default)(value)  # type: ignore[arg-type]

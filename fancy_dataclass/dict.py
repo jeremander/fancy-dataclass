@@ -401,7 +401,7 @@ class DictDataclass(ValidatedDataclass, validate=True):
 
     @classmethod
     @cache
-    def _dataclass_arg_converter_by_field_cached(cls) -> Mapping[str, Callable[[AnyDict], tuple[Any, set[str]]]]:
+    def _dataclass_arg_converter_by_field_cached(cls) -> Mapping[str, Callable[[AnyDict], tuple[Any, set[str]]]]:  # noqa: C901
         check_dataclass(cls)
         fields = get_dataclass_fields(cls, include_all=True)
         flattened_field_names = cls._get_flattened_field_names()
@@ -422,6 +422,12 @@ class DictDataclass(ValidatedDataclass, validate=True):
             if key in data:
                 return (from_dict_value(data[key]), {key})
             return (get_default(), set())
+        def _get_default(fld: Field[Any]) -> Callable[[], Any]:
+            if fld.default == dataclasses.MISSING:
+                if fld.default_factory == dataclasses.MISSING:
+                    return lambda: cls._get_missing_value(fld)
+                return fld.default_factory
+            return lambda: dataclasses.MISSING  # sentinel
         converters = {}
         for fld in fields:
             if not fld.init:  # ignore fields where init=False
@@ -438,13 +444,7 @@ class DictDataclass(ValidatedDataclass, validate=True):
                 key = field_key_map[fld.name][0]
                 field_type = _dataclass_field_type_cached(cls, fld.name)  # type: ignore[arg-type]
                 from_dict_value = cls._from_dict_value_cached(field_type)
-                if fld.default == dataclasses.MISSING:
-                    if fld.default_factory == dataclasses.MISSING:
-                        get_default: Callable[[], Any] = lambda fld=fld: cls._get_missing_value(fld)  # type: ignore[misc]
-                    else:
-                        get_default = fld.default_factory
-                else:
-                    get_default = lambda: dataclasses.MISSING  # sentinel
+                get_default = cache(_get_default(fld))
                 converters[fld.name] = partial(
                     _convert,
                     key=key,

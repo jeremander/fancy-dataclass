@@ -1,5 +1,6 @@
 from collections.abc import Iterable
 from dataclasses import MISSING, Field, dataclass
+from functools import cache
 from typing import Any, ClassVar, Optional, TypeVar, cast
 
 from typing_extensions import override
@@ -38,7 +39,7 @@ def _validate_dataclass_fields(cls: type['ValidatedDataclass']) -> None:
             _validate_dataclass_field(cls, fld, fld.default, is_default=True)
 
 def _hook_setattr_for_assignment_validation(cls: type[DataclassMixin]) -> None:
-    """Given a DataclassMixin subclass, hooks its __setattr__ to validate instance attributes at assignment time.
+    """Given a DataclassMixin subclass, hooks its `__setattr__` to validate instance attributes at assignment time.
 
     NOTE: this will redundantly check attributes set during __post_init__ if validate_init=True as well.
     This is somewhat difficult to avoid since there is no simple way to distinguish assignments occurring
@@ -172,6 +173,7 @@ class ValidatedDataclass(DataclassMixin):
             _hook_setattr_for_assignment_validation(cls)
 
     @classmethod
+    @cache
     def _field_validation_flags(cls, name: str) -> _FieldValidationFlags:
         """Returns a _FieldValidationFlags object indicating if the value of the field with the given name should be
         validated for initialization and assignment."""
