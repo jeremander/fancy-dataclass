@@ -1,9 +1,9 @@
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import suppress
 import dataclasses
 from dataclasses import Field, InitVar, dataclass
-from functools import cache
+from functools import cache, partial
 from types import NoneType
 import typing
 from typing import (
@@ -255,7 +255,7 @@ class DictDataclass(ValidatedDataclass, validate=True):
                     with suppress(ValueError):  # some types may fail to compare
                         if val == fld.default:
                             continue
-                        if (fld.default_factory != dataclasses.MISSING) and (val == fld.default_factory()):
+                        if (fld.default_factory is not dataclasses.MISSING) and (val == fld.default_factory()):
                             continue
             if name in flattened_field_names:
                 d2 = val._to_dict(full)
@@ -374,9 +374,8 @@ class DictDataclass(ValidatedDataclass, validate=True):
 
     @classmethod
     def _get_missing_value(cls, fld: Field[Any]) -> Any:
+        """Returns a value associated with the given field if no value is provided."""
         settings = cls._dict_dataclass_field_settings(fld.name)
-        if settings.alias is None:
-            raise MissingRequiredFieldError(fld.name)
         raise MissingRequiredFieldError(fld.name, alias=settings.alias)
 
     @classmethod
@@ -400,21 +399,29 @@ class DictDataclass(ValidatedDataclass, validate=True):
         return field_key_map
 
     @classmethod
-    def _dataclass_args_from_dict(cls, data: AnyDict) -> AnyDict:
-        """Given a dict of arguments, performs type conversion and/or validity checking, then returns a new dict that
-        can be passed to the class's constructor.
-
-        Args:
-            data: Dict to convert into keyword args
-
-        Returns:
-            Keyword args for the class constructor"""
+    @cache
+    def _dataclass_arg_converter_by_field_cached(cls) -> Mapping[str, Callable[[AnyDict], tuple[Any, set[str]]]]:
         check_dataclass(cls)
-        kwargs = {}
         fields = get_dataclass_fields(cls, include_all=True)
         flattened_field_names = cls._get_flattened_field_names()
         field_key_map = cls._get_field_key_map_cached()
-        consumed_keys: set[str] = set()
+        def _convert_flattened(
+            data: AnyDict,
+            keys: list[str],
+            tp: type['DictDataclass'],
+        ) -> tuple[Any, set[str]]:
+            d2 = {key: data[key] for key in keys if (key in data)}
+            return (tp.from_dict(d2), set(d2))
+        def _convert(
+            data: AnyDict,
+            key: str,
+            from_dict_value: Callable[[Any], Any],
+            get_default: Callable[[], Any],
+        ) -> tuple[Any, set[str]]:
+            if key in data:
+                return (from_dict_value(data[key]), {key})
+            return (get_default(), set())
+        converters = {}
         for fld in fields:
             if not fld.init:  # ignore fields where init=False
                 continue
@@ -424,21 +431,46 @@ class DictDataclass(ValidatedDataclass, validate=True):
             tp = _dataclass_field_type_cached(cls, fld.name)  # type: ignore[arg-type]
             if fld.name in flattened_field_names:
                 assert issubclass(tp, DictDataclass)
-                d2 = {key: data[key] for key in field_key_map.get(fld.name, []) if (key in data)}
-                kwargs[fld.name] = tp.from_dict(d2)
-                consumed_keys.update(d2)
+                keys = field_key_map.get(fld.name, [])
+                converters[fld.name] = partial(_convert_flattened, keys=keys, tp=tp)
             else:
                 key = field_key_map[fld.name][0]
-                if key in data:
-                    field_type = _dataclass_field_type_cached(cls, fld.name)  # type: ignore[arg-type]
-                    kwargs[fld.name] = cls._from_dict_value_cached(field_type)(data[key])
-                    consumed_keys.add(key)
-                elif fld.default == dataclasses.MISSING:
+                field_type = _dataclass_field_type_cached(cls, fld.name)  # type: ignore[arg-type]
+                from_dict_value = cls._from_dict_value_cached(field_type)
+                if fld.default == dataclasses.MISSING:
                     if fld.default_factory == dataclasses.MISSING:
-                        val = cls._get_missing_value(fld)
+                        get_default: Callable[[], Any] = lambda fld=fld: cls._get_missing_value(fld)  # type: ignore[misc]
                     else:
-                        val = fld.default_factory()
-                    kwargs[fld.name] = val
+                        get_default = fld.default_factory
+                else:
+                    get_default = lambda: dataclasses.MISSING  # sentinel
+                converters[fld.name] = partial(
+                    _convert,
+                    key=key,
+                    from_dict_value=from_dict_value,
+                    get_default=get_default,
+                )
+        return converters
+
+
+    @classmethod
+    def _dataclass_args_from_dict(cls, data: AnyDict) -> AnyDict:
+        """Given a dict of arguments, performs type conversion and/or validity checking, then returns a new dict that
+        can be passed to the class's constructor.
+
+        Args:
+            data: Dict to convert into keyword args
+
+        Returns:
+            Keyword args for the class constructor"""
+        converter_by_field = cls._dataclass_arg_converter_by_field_cached()
+        kwargs = {}
+        consumed_keys: set[str] = set()
+        for (name, converter) in converter_by_field.items():
+            (val, keys) = converter(data)
+            if val is not dataclasses.MISSING:
+                kwargs[name] = val
+            consumed_keys.update(keys)
         if (not cls._dict_dataclass_settings().allow_extra_fields) and (len(consumed_keys) < len(data)):
             # error if there are unknown fields when they are not allowed
             unknown_fields = [key for key in data if (key not in consumed_keys)]
