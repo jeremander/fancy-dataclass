@@ -191,8 +191,8 @@ class ValidatedDataclass(DataclassMixin):
 
     def _validate_field(self, fld: Field[Any]) -> None:
         cls = type(self)
+        # first check that the instance has an attribute for the field
         if not hasattr(self, fld.name):
-            # first check that the instance has an attribute for the field
             raise FieldTypeValidationError(cls, fld.name, fld.type, MISSING)
         val = getattr(self, fld.name)
         _validate_dataclass_field(cls, fld, val)

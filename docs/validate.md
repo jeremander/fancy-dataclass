@@ -45,8 +45,48 @@ To summarize briefly, the `validate_init` flag toggles validation for initializa
 
 While `ValidatedDataclass` can be used on its own, its functionality is provided automatically in several subclasses in `fancy_dataclass` such as [`DictDataclass`](dict.md), [`JSONDataclass`](json.md), and [`TOMLDataclass`](toml.md). See [Field Validation](dict.md#field-validation) for an example of the validation behavior for `DictDataclass`.
 
-### Future Work
+### Custom Validation
 
 🚧 At present, we only support the default type-checking behavior provided by `typeguard`, but we have plans to eventually support custom field validation by interpreting additional per-field metadata. These could be custom callables or potentially static markers such as those in [`annotated_types`](https://github.com/annotated-types/annotated-types).
 
-In the meantime, for a more fully-featured validation library, [`pydantic`](https://docs.pydantic.dev/latest) is an excellent choice. Over time we would like to close the gap in functionality so that `fancy_dataclass` can achieve similar customization of validation.
+However, it is fairly simple to add custom validation at the class level. The default validation takes place within the `__post_init__` method of a `ValidatedDataclass`, so you can simply override this method to add custom logic:
+
+```python
+def __post_init__(self) -> None:
+    # pre-default validation
+    # ...
+    # default validation
+    super().__post_init__()
+    # post-default validation
+    # ...
+```
+
+### Comparison with `pydantic`
+
+The validation capabilities of `fancy_dataclass` are still in their early days. For a more fully-featured validation library, [`pydantic`](https://docs.pydantic.dev/latest) is an excellent choice. Over time, we would like to close the gap so that `fancy_dataclass` can attain similar versatility.
+
+The two libraries take different approaches. `fancy_dataclass` adds validation to ordinary dataclasses via a mixin (`ValidatedDataclass`). `pydantic` has two separate tracks: `pydantic.dataclasses` for dataclasses and the `BaseModel` base class for ordinary classes.
+
+If you prefer `pydantic` for validation but still want `fancy_dataclass` for its other mixins, you can decorate your class with `pydantic.dataclasses.dataclass`:
+
+```python
+from fancy_dataclass import CLIDataclass
+from pydantic.dataclasses import dataclass
+
+
+@dataclass
+class Example(CLIDataclass):
+    """Supports CLI parsing via CLIDataclass and
+    field validation via pydantic."""
+    val: int
+```
+
+The table below summarizes the main differences in validation behavior between `ValidatedDataclass` and `pydantic`:
+
+| | `fancy_dataclass` | `pydantic` |
+| --- | --- | --- |
+| **Validation on assignment** | Yes by default (opt out with `validate_assign=False`) | No by default (opt in with `validate_assignment=True`) |
+| **Type coercion** <br> (e.g. `"1"` → `1`) | No | Yes by default (opt out with `strict=True`) |
+| **Custom validation** | 🚧 Not yet supported | Per-field and model-level validators, run before or after default validation |
+| **Error reporting** | Only reports the first invalid field | Gathers multiple errors into one |
+| **Performance** | Pure Python | Rust core, typically ~10–100x faster |

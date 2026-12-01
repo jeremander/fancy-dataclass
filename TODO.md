@@ -5,10 +5,6 @@
 ## v0.13.0
 
 - Documentation
-  - Validation
-    - Differences vs. `pydantic`?
-      - Assignment validation by default
-      - Performance?
   - CLI
   - SQL
     - Primary key (default `_id`)
@@ -17,7 +13,6 @@
 
 ## Future
 
-- Eventually deprecate `ArgparseDataclass` (`typing_extensions.deprecated` on class works)
 - `alias` metadata field for dict conversion
   - Should this be bidirectional? Or separate fields for each direction? [pydantic](https://docs.pydantic.dev/latest/concepts/alias/) provides both.
   - https://github.com/jeremander/fancy-dataclass/issues/5
@@ -37,14 +32,20 @@
         - Handle per-argument `Annotated` metadata to have specific arguments opt in/out of validation
       - Can use `typeguard` for simplicity, or try to emulate its inspection logic.
   - Allow all (or at least most) configs to be overridable at field level
-  - Custom validation functions per field
+  - Custom validation functions per field, via `validator` metadata
+    - Custom function will run *after* default validation. Can deactivate the default with a separate `default_validate` flag.
 - Field converters
   - https://github.com/jeremander/fancy-dataclass/issues/2
   - PEP 712 (`converter` argument for dataclass fields), was rejected
     - Can implement it by hooking `__post_init__` with `__init_subclass__`, using `object.__setattr__` to set fields to converted values (even for frozen dataclass)
+    - Analogous to validation infrastructure for `ValidatedDataclass`.
+    - Should this feature only be exposed for `ValidatedDataclass`? Or a separate subclass of `DataclassMixin`, e.g. `FieldConvertDataclass`?
+      - Could be a separate mixin, but should probably be a parent of `ValidatedDataclass`.
   - Allow `Annotated` as an alternative to `field.metadata`
     - Already supporting this with `Doc` for some things like `argparse` help, but could somehow encompass all metadata?
   - Documentation
+- Eventually deprecate `ArgparseDataclass` (`typing_extensions.deprecated` on class works)
+- Eventually drop support for `pydantic` convention of setting field default to a `pydantic.Field`
 - `PromptDataclass` to prompt user for each value type
   - Be able to supply validator functions
   - Specify behavior on error (bail or loop)
