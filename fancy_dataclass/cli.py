@@ -682,7 +682,7 @@ class CLIDataclass(DocDataclass):
 
     @classmethod
     def from_args(cls, args: Namespace) -> Self:  # noqa: C901
-        """Constructs an [`CLIDataclass`][fancy_dataclass.cli.CLIDataclass] from a `Namespace` object.
+        """Constructs an instance of the class from a `Namespace` object.
 
         Args:
             args: `Namespace` object storing parsed arguments

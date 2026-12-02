@@ -33,6 +33,8 @@
       - Can use `typeguard` for simplicity, or try to emulate its inspection logic.
   - Allow all (or at least most) configs to be overridable at field level
   - Custom validation functions per field, via `validator` metadata
+    - Allow one or more validator functions (run left-to-right).
+      - In this case, `validator` is not the best name. `validators` is OK (allowing either single function or a list). Could also use `validate` to sidestep the plural issue, but now this collides with the existing `validate` flag...
     - Custom function will run *after* default validation. Can deactivate the default with a separate `default_validate` flag.
 - Field converters
   - https://github.com/jeremander/fancy-dataclass/issues/2

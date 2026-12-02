@@ -14,6 +14,7 @@ Define a `CLIDataclass` instantiating a simple command-line calculator program.
 
 ```python
 from dataclasses import dataclass, field
+from typing import Literal
 
 from fancy_dataclass import CLIDataclass
 
@@ -21,8 +22,7 @@ from fancy_dataclass import CLIDataclass
 @dataclass
 class Calculator(CLIDataclass):
     """A simple calculator program."""
-    operation: str = field(metadata={
-        'choices': ('add', 'sub', 'mul', 'div'),
+    operation: Literal['add', 'sub', 'mul', 'div'] = field(metadata={
         'help': 'operation to perform'
     })
     num1: float = field(metadata={
@@ -95,10 +95,30 @@ python calculator.py div 8 3 --round
 
 ## Details
 
-🚧 **Under construction** 🚧
+A subclass of [`CLIDataclass`][fancy_dataclass.cli.CLIDataclass] configures an `argparse.ArgumentParser` automatically based on its field metadata (name, type, and `metadata` contents). Some useful methods are:
+
+- [`make_parser`][fancy_dataclass.cli.CLIDataclass.make_parser]: configure and return a new `ArgumentParser`
+- [`from_args`][fancy_dataclass.cli.CLIDataclass.from_args]: construct an instance of the class from a parsed `argparse.Namespace`
+- [`from_cli_args`][fancy_dataclass.cli.CLIDataclass.from_cli_args]: construct an instance of the class from a list of CLI argument strings
+- [`main`][fancy_dataclass.cli.CLIDataclass.main]: parse CLI arguments, then execute main program logic in the `run` method
+
+Additionally there are some "hook" methods which are intended to be overridden by subclasses to customize behavior:
+
+- [`_configure_arg`][fancy_dataclass.cli.CLIDataclass._configure_arg]: add a specific argument to an `ArgumentParser`
+- [`process_args`][fancy_dataclass.cli.CLIDataclass.process_args]: handle a parsed `argparse.Namespace` before `from_args` is called
+- [`run`][fancy_dataclass.cli.CLIDataclass.run]: perform main program logic
 
 <!--
-- Can modify parser manually, or customize handling a specific arg
+- Arg naming convention
+- Customization
+    - Can modify parser manually (`parser.add_argument`), or customize handling a specific arg
+    - Most kwargs for `add_argument` supported in field metadata
+- Flags
+    - `switch` option
+- Literal as `choices`
+- Positional args
+- Sequences, nargs='*', nargs='+'
+- Complicated types will fail
 -->
 
 <!--
