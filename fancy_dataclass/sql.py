@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from dataclasses import MISSING, dataclass, fields
+from dataclasses import MISSING, dataclass, fields, is_dataclass
 from datetime import datetime
 from typing import (
     Annotated,
@@ -145,6 +145,9 @@ def register(
 ) -> Callable[[type[SQLDataclass]], type[SQLDataclass]]:
     """Decorator that registers a sqlalchemy table for a [`SQLDataclass`][fancy_dataclass.sql.SQLDataclass].
 
+    NOTE: this can be used without first wrapping the class in a `dataclass` decorator. If so, the default parameters
+    to `dataclass` will be used.
+
     Args:
         reg: `sqlalchemy` registry for mapping the class to a SQL table
         extra_cols: Additional columns (beyond the dataclass fields) to be stored in the table
@@ -152,9 +155,12 @@ def register(
     Returns:
         A decorator mapping a `SQLDataclass` type to a registered sqlalchemy table"""
     def _orm_table(cls: type[SQLDataclass]) -> type[SQLDataclass]:
-        cls = dataclass(cls)
+        if not is_dataclass(cls):
+            cls = dataclass(cls)
+        if not issubclass(cls, SQLDataclass):
+            raise TypeError(f'{cls.__name__} is not a SQLDataclass')
         cols: dict[str, Column[Any]] = {}
-        safe_dict_update(cols, cls.get_columns())
+        safe_dict_update(cols, cls.get_columns())  # pyrefly: ignore[missing-attribute]
         if extra_cols:
             safe_dict_update(cols, extra_cols)
         primary_keys = [name for (name, col) in cols.items() if col.primary_key]

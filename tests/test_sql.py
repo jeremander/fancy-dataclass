@@ -1,5 +1,5 @@
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, is_dataclass
 from datetime import datetime
 from pathlib import Path
 import pickle
@@ -11,6 +11,7 @@ import pytest
 from sqlalchemy import JSON, Column, DateTime, Engine, Integer, Numeric, PickleType, String, create_engine, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
+from fancy_dataclass.mixin import DataclassMixin
 from fancy_dataclass.sql import DEFAULT_REGISTRY, SQLDataclass, register
 
 
@@ -163,3 +164,35 @@ def test_sql_exclude(sqlite_engine: Engine, session: Session) -> None:
     result = results[0]
     assert result.x == 1
     assert not hasattr(result, 'y')
+
+def test_register_invalid_type() -> None:
+    """Tests that a TypeError is raised when attempting to decorate a non-SQLDataclass with register."""
+    class A:
+        ...
+    @dataclass
+    class B:
+        ...
+    @dataclass
+    class C(DataclassMixin):
+        ...
+    for cls in [A, B, C]:
+        with pytest.raises(TypeError, match=f'{cls.__name__} is not a SQLDataclass'):
+            _ = register()(cls)  # type: ignore[arg-type]
+
+def test_dataclass_params() -> None:
+    """Tests the dataclass parameters when using register with or without an inner dataclass decorator."""
+    @register()
+    class DCNoDeco(SQLDataclass):
+        ...
+    assert is_dataclass(DCNoDeco)
+    params = DCNoDeco.__dataclass_params__  # type: ignore[attr-defined]
+    assert params.frozen is False
+    assert params.kw_only is False
+    @register()
+    @dataclass(kw_only=True, frozen=True)
+    class DCDeco(SQLDataclass):
+        ...
+    assert is_dataclass(DCDeco)
+    params = DCDeco.__dataclass_params__  # type: ignore[attr-defined]
+    assert params.frozen is True
+    assert params.kw_only is True

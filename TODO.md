@@ -5,10 +5,10 @@
 ## v0.13.0
 
 - Documentation
-  - CLI
   - SQL
     - Primary key (default `_id`)
     - Relationships
+  - Try `ty`?
   - Changelog
 
 ## Future
