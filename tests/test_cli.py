@@ -616,6 +616,12 @@ def test_exclusive_groups() -> None:
         x: int = field(metadata={'exclusive_group': 'group'})
     with pytest.raises(ValueError, match='must be optional'):
         _ = DCExcGroup3.make_parser()
+    # exclusive group with only one field is OK
+    @dataclass
+    class DCExcGroup4(CLIDataclass):
+        x: int = field(default=1, metadata={'help': 'x value', 'exclusive_group': 'x group'})
+    help_str = DCExcGroup4.make_parser().format_help()
+    assert re.search(r'-x X\s+x value', help_str)
     # exclusive group with nested CLIDataclass
     @dataclass
     class DCExcGroupXY(CLIDataclass):
@@ -777,7 +783,7 @@ def test_subcommand(capsys: pytest.CaptureFixture[str]) -> None:
     # one subcommand with extra top-level fields
     @dataclass
     class DCSub4(CLIDataclass):
-        sub1: Sub1 = field(metadata={'subcommand': True})
+        subcommand: Sub1 = field(metadata={'subcommand': True})
         # positional arg in addition to subparser is allowed, though it's weird
         # NOTE: this must be provided *before* the subcommand, since those get processed last
         x: int = field(metadata={'help': 'x value'})
@@ -785,7 +791,7 @@ def test_subcommand(capsys: pytest.CaptureFixture[str]) -> None:
     settings = DCSub4._class_settings(base=CLIDataclass)
     assert isinstance(settings, CLIDataclassSettings)
     assert settings.command_name == 'dc-sub4'
-    assert DCSub4.subcommand_field_name == 'sub1'
+    assert DCSub4.subcommand_field_name == 'subcommand'
     assert DCSub4.subcommand_dest_name == '_subcommand_DCSub4'
     assert DCSub4(Sub1(1, 2), 1).subcommand_name == 'sub1'
     help_str = DCSub4.make_parser().format_help()
@@ -805,12 +811,12 @@ def test_subcommand(capsys: pytest.CaptureFixture[str]) -> None:
     # union subcommand
     @dataclass
     class DCSub5(CLIDataclass):
-        sub: Sub1 | Sub2 = field(metadata={'subcommand': True, 'help': 'choose a subcommand'})
+        option: Sub1 | Sub2 = field(metadata={'subcommand': True, 'help': 'choose a subcommand'})
         x: int = 1
     settings = DCSub5._class_settings(base=CLIDataclass)
     assert isinstance(settings, CLIDataclassSettings)
     assert settings.command_name == 'dc-sub5'
-    assert DCSub5.subcommand_field_name == 'sub'
+    assert DCSub5.subcommand_field_name == 'option'
     assert DCSub5(Sub1(1, 2)).subcommand_name == 'sub1'
     assert DCSub5(Sub2(1, 2)).subcommand_name == 'my-subcommand'  # type: ignore[arg-type]
     help_str = DCSub5.make_parser().format_help()
@@ -823,7 +829,7 @@ def test_subcommand(capsys: pytest.CaptureFixture[str]) -> None:
         re.DOTALL,
     )
     for args in [[], ['-x', '5']]:
-        check_invalid_args(DCSub5, args, 'the following arguments are required: subcommand')
+        check_invalid_args(DCSub5, args, 'the following arguments are required: option')
     check_invalid_args(DCSub5, ['sub1'], 'required: x1, y1')
     check_invalid_args(DCSub5, ['sub1', '1'], 'required: y1')
     check_invalid_args(DCSub5, ['sub1', '1', '2', '3'], 'unrecognized arguments: 3')
@@ -852,7 +858,7 @@ def test_subcommand(capsys: pytest.CaptureFixture[str]) -> None:
     # empty argument set is OK
     @dataclass
     class DCSub7(CLIDataclass):
-        sub: Sub3 = field(metadata={'subcommand': True})
+        subcommand: Sub3 = field(metadata={'subcommand': True})
     check_invalid_args(DCSub7, [], 'the following arguments are required: subcommand')
     check_invalid_args(DCSub7, ['sub'], 'invalid choice')
     assert DCSub7.from_cli_args(['sub1']) == DCSub7(Sub3())
@@ -1144,7 +1150,7 @@ def test_optional_subcommand() -> None:
     class D2(CLIDataclass):
         sub: Optional[X | Y] = field(metadata={'required': True, 'subcommand': True})
     for D in [D1, D2]:
-        check_invalid_args(D, [], 'arguments are required: subcommand')
+        check_invalid_args(D, [], 'arguments are required: sub')
         assert D.from_cli_args(['x']) == D(X())
     # optional with additional optional field
     @dataclass

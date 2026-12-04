@@ -36,6 +36,9 @@ from fancy_dataclass.utils import (
 T = TypeVar('T')
 ArgParser = ArgumentParser | _ArgumentGroup
 
+# valid keyword arguments (other than title) for ArgumentParser.add_argument_group
+_ADD_ARGUMENT_GROUP_KWARG_NAMES = {'description', 'argument_default', 'conflict_handler'}
+
 
 ####################
 # HELPER FUNCTIONS #
@@ -78,8 +81,8 @@ def _add_exclusive_group(parser: ArgParser, group_name: str, required: bool) -> 
 def _add_group(parser: ArgParser, group_name: str, **group_kwargs: Any) -> _ArgumentGroup:
     if isinstance(parser, _ArgumentGroup):
         raise ValueError('nested argument groups are not allowed')  # noqa: TRY004
-    kwargs = {key: val for (key, val) in group_kwargs.items() if (key in ['title', 'description'])}
-    group = parser.add_argument_group(group_name, **kwargs)
+    group_kwargs = {key: val for (key, val) in group_kwargs.items() if (key in _ADD_ARGUMENT_GROUP_KWARG_NAMES)}
+    group = parser.add_argument_group(title=group_name, **group_kwargs)
     # store the parent parser's set of dests on the group itself
     group._dests = parser._dests  # type: ignore[attr-defined]
     return group
@@ -219,7 +222,7 @@ class CLIDataclassFieldSettings(FieldSettings):
     - `subcommand`: boolean flag marking this field as a
     [subcommand](https://docs.python.org/3/library/argparse.html#sub-commands)
     - `parse_exclude`: boolean flag indicating that the field should not be included in the parser
-    - `default_help`: boolean flag indicating the field's default value (if present) should be shown in the help
+    - `default_help`: boolean flag indicating that the field's default value (if present) should be shown in the help
         - If `None`, falls back on the class-level `default_help` flag
     - `switch`: if `True` and the field type is `bool`, makes the option a "switch" that can be set on or off, instead
     of just a flag
@@ -406,7 +409,7 @@ class CLIDataclass(DocDataclass):
         return parser
 
     @classmethod
-    def _configure_argument(cls, parser: ArgParser, name: str) -> None:  # noqa: C901
+    def configure_argument(cls, parser: ArgParser, name: str) -> None:  # noqa: C901
         """Given an argument parser and a field name, configures the parser with an argument of that name.
 
         Attempts to provide reasonable default behavior based on the dataclass field name, type, default, and metadata.
@@ -563,7 +566,7 @@ class CLIDataclass(DocDataclass):
             required = kwargs.get('required', not has_default)
             if (not required) and (not has_default):
                 raise ValueError(f'{name!r} field cannot set required=False with no default value')
-            subparsers = parser.add_subparsers(dest=dest, required=required, help=settings.help, metavar='subcommand')
+            subparsers = parser.add_subparsers(dest=dest, required=required, help=settings.help, metavar=name)
             tp_args = (tp,) if (origin_type is None) else tp_args  # pyrefly: ignore[unbound-name]
             for arg in tp_args:
                 assert issubclass_safe(arg, CLIDataclass)
@@ -601,7 +604,7 @@ class CLIDataclass(DocDataclass):
     def configure_parser(cls, parser: ArgParser) -> None:
         """Configures an argument parser by adding the appropriate arguments.
 
-        By default, this will simply call the `_configure_argument` method for each dataclass field.
+        By default, this will simply call the `configure_argument` method for each dataclass field.
 
         Args:
             parser: `ArgumentParser` to configure"""
@@ -627,7 +630,7 @@ class CLIDataclass(DocDataclass):
             # process subcommand last, since the subparser must inherit the names of all parent 'dest' fields
             field_names.append(subcommand)
         for name in field_names:
-            cls._configure_argument(parser, name)
+            cls.configure_argument(parser, name)
 
     @classmethod
     def make_parser(cls) -> ArgumentParser:
