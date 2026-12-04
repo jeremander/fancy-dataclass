@@ -181,8 +181,8 @@ class CLIDataclassSettings(MixinSettings):
     - `version`: if set, expose a `--version` argument displaying the version automatically
     (see [`argparse`](https://docs.python.org/3/library/argparse.html#action) docs)
         - If `prog` is set, displays the program name and the version, otherwise just the version.
-    - `default_help`: if set to `True`, includes each field's default value in its help string (this can be overridden
-    by the field-level `default_help` flag)"""
+    - `show_default`: if set to `True`, includes each field's default value in its help string (this can be overridden
+    by the field-level `show_default` flag)"""
 
     parser_class: type[ArgumentParser] = ArgumentParser
     formatter_class: Optional[type[HelpFormatter]] = None
@@ -191,7 +191,7 @@ class CLIDataclassSettings(MixinSettings):
     command_name: Optional[str] = None
     prog: Optional[str] = None
     version: Optional[AnyVersion] = None
-    default_help: bool = False
+    show_default: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -222,8 +222,8 @@ class CLIDataclassFieldSettings(FieldSettings):
     - `subcommand`: boolean flag marking this field as a
     [subcommand](https://docs.python.org/3/library/argparse.html#sub-commands)
     - `parse_exclude`: boolean flag indicating that the field should not be included in the parser
-    - `default_help`: boolean flag indicating that the field's default value (if present) should be shown in the help
-        - If `None`, falls back on the class-level `default_help` flag
+    - `show_default`: boolean flag indicating that the field's default value (if present) should be shown in the help
+        - If `None`, falls back on the class-level `show_default` flag
     - `switch`: if `True` and the field type is `bool`, makes the option a "switch" that can be set on or off, instead
     of just a flag
 
@@ -255,7 +255,7 @@ class CLIDataclassFieldSettings(FieldSettings):
     exclusive_group: Optional[str] = None
     subcommand: bool = False
     parse_exclude: bool = False
-    default_help: Optional[bool] = None
+    show_default: Optional[bool] = None
     switch: bool = False
 
 
@@ -539,15 +539,15 @@ class CLIDataclass(DocDataclass):
         if field_doc and ('help' not in kwargs):
             kwargs['help'] = field_doc
         # determine if the field show its default in the help string
-        if cls._cli_dataclass_settings().default_help:
+        if cls._cli_dataclass_settings().show_default:
             # include default if there is one, and the flag is not overridden to False at the field level
-            default_help = has_default and (settings.default_help is not False)
+            show_default = has_default and (settings.show_default is not False)
         else:
             # include default if the field-level flag is set to True
-            default_help = bool(settings.default_help)
-        if default_help:
+            show_default = bool(settings.show_default)
+        if show_default:
             if not has_default:
-                raise ValueError(f'cannot use default_help=True for field {name!r} since it has no default')
+                raise ValueError(f'cannot use show_default=True for field {name!r} since it has no default')
             help_str = kwargs.get('help', None)
             # append the default value to the help string
             help_str = ((help_str + ' ') if help_str else '') + f'(default: {default})'

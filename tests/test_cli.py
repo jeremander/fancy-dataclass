@@ -70,7 +70,7 @@ class DC1(CLIDataclass):
     )
     flag: bool = field(default=False, metadata={'help': 'activate flag'})
     extra_items: list[str] = field(default_factory=list, metadata={'nargs': '*', 'help': 'list of extra items'})
-    x: int = field(default=7, metadata={'help': 'x value', 'group': 'numeric arguments', 'default_help': True})
+    x: int = field(default=7, metadata={'help': 'x value', 'group': 'numeric arguments', 'show_default': True})
     y: float = field(default=3.14, metadata={'help': 'y value', 'group': 'numeric arguments'})
     pair: tuple[int, int] = field(
         default=(0, 0),
@@ -1229,22 +1229,22 @@ def test_version(capsys: pytest.CaptureFixture[str]) -> None:
     check_invalid_args(DCV3, ['--version'], 'exit with status 0')
     assert capsys.readouterr().out.strip() == '3.7'
 
-def test_default_help() -> None:
+def test_show_default() -> None:
     @dataclass
     class DCInvalid(CLIDataclass):
-        x: int = field(metadata={'help': 'required int', 'default_help': True})
-    with pytest.raises(ValueError, match="cannot use default_help=True for field 'x' since it has no default"):
+        x: int = field(metadata={'help': 'required int', 'show_default': True})
+    with pytest.raises(ValueError, match="cannot use show_default=True for field 'x' since it has no default"):
         _ = DCInvalid.make_parser()
     @dataclass
-    class DCInner(CLIDataclass, default_help=True):
+    class DCInner(CLIDataclass, show_default=True):
         x: int = field(default=1, metadata={'help': 'an int'})
-        y: str = field(default='abc', metadata={'help': 'a str', 'default_help': False})
-        z: float = field(default=3.14, metadata={'default_help': True})
+        y: str = field(default='abc', metadata={'help': 'a str', 'show_default': False})
+        z: float = field(default=3.14, metadata={'show_default': True})
     @dataclass
     class DCDefault(CLIDataclass):
         a: int = field(metadata={'help': 'required int'})
-        b: int = field(default=1, metadata={'help': 'int with default', 'default_help': True})
-        c: int = field(default_factory=lambda: 2, metadata={'help': 'int with default factory', 'default_help': True})
+        b: int = field(default=1, metadata={'help': 'int with default', 'show_default': True})
+        c: int = field(default_factory=lambda: 2, metadata={'help': 'int with default factory', 'show_default': True})
         inner: DCInner = field(default_factory=DCInner)
     parser = DCDefault.make_parser()
     lines = parser.format_help().splitlines()

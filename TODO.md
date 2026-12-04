@@ -4,9 +4,6 @@
 
 ## v0.13.0
 
-- `CLIDataclass`
-  - Rename `command_name` -> `subcommand_name`?
-  - Rename `default_help`?
 - Documentation
   - CLI
   - SQL
