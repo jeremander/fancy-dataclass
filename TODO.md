@@ -4,6 +4,9 @@
 
 ## v0.13.0
 
+- `CLIDataclass`
+  - Rename `command_name` -> `subcommand_name`?
+  - Rename `default_help`?
 - Documentation
   - CLI
   - SQL
@@ -18,6 +21,13 @@
   - https://github.com/jeremander/fancy-dataclass/issues/5
   - Simple approach would be to allow the value to be a list and have the first alias be "primary" (the one used for serialization), and have them be in descending priority order for consumption.
 - `ValidatedDataclass`
+  - Combine multiple validation errors into one error? Mode to toggle this behavior?
+    - Custom error type to store multiple validation errors.
+  - Custom validation functions per field, via `validator` metadata
+    - Allow one or more validator functions (run left-to-right).
+      - In this case, `validator` is not the best name. `validators` is OK (allowing either single function a list, or dict). Could also use `validate` to sidestep the plural issue, but now this collides with the existing `validate` flag...
+    - Custom function will run *after* default validation. Can deactivate the default with a separate `default_validate` flag.
+    - Helper class: `NamedValidator`? Generate consistent error message type.
   - `Annotated` validators?
     - Support `annotated_types`, custom predicates
     - Helper to get all annotations
@@ -32,10 +42,6 @@
         - Handle per-argument `Annotated` metadata to have specific arguments opt in/out of validation
       - Can use `typeguard` for simplicity, or try to emulate its inspection logic.
   - Allow all (or at least most) configs to be overridable at field level
-  - Custom validation functions per field, via `validator` metadata
-    - Allow one or more validator functions (run left-to-right).
-      - In this case, `validator` is not the best name. `validators` is OK (allowing either single function or a list). Could also use `validate` to sidestep the plural issue, but now this collides with the existing `validate` flag...
-    - Custom function will run *after* default validation. Can deactivate the default with a separate `default_validate` flag.
 - Field converters
   - https://github.com/jeremander/fancy-dataclass/issues/2
   - PEP 712 (`converter` argument for dataclass fields), was rejected

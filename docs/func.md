@@ -1,3 +1,5 @@
+<!-- markdownlint-disable MD046 -->
+
 It is a common pattern to consolidate a bundle of function parameters into a dataclass.
 
 For example, let's say we've written an algorithm to train a [neural network](https://en.wikipedia.org/wiki/Neural_network_(machine_learning)). You might start out writing it like this:
@@ -104,4 +106,6 @@ Output:
 
 This makes it easy to define a single class that can both run your function logic and serialize its own parameters.
 
-⚠️ Unfortunately `func_dataclass` does not work seamlessly with static type checkers like `mypy`. The keyword parameters _will_ be properly recognized for the class constructor, but the method indicated by `method_name` will not be recognized unless it is the default (`__call__`). Other methods provided from `bases` are also not recognized, since the `func_dataclass` creates a class dynamically.
+!!! warning
+
+    Unfortunately `func_dataclass` does not work seamlessly with static type checkers like `mypy`. The keyword parameters _will_ be properly recognized for the class constructor, but the method indicated by `method_name` will not be recognized unless it is the default (`__call__`). Other methods provided from `bases` are also not recognized, since the `func_dataclass` creates a class dynamically.
