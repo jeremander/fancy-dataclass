@@ -415,6 +415,21 @@ def get_dataclass_fields(obj: type | object, include_all: bool = False) -> tuple
             raise TypeError('must be called with a dataclass type or instance') from None
     return dataclasses.fields(obj)  # type: ignore[arg-type]
 
+def get_default_field_value(fld: Field[Any]) -> Any:
+    """Gets the default value of a dataclass field.
+
+    Args:
+        fld: Dataclass field to inspect
+
+    Returns:
+        Default value if `default` is set, or the result of calling `default_factory` if that is set, and otherwise
+        `dataclasses.MISSING`."""
+    if fld.default is not MISSING:
+        return fld.default
+    if fld.default_factory is not MISSING:
+        return fld.default_factory()
+    return MISSING
+
 def get_annotations(cls: type) -> dict[str, Any]:
     """Given a type, gets a dict mapping from field names to types."""
     anns: dict[str, Any] = {}

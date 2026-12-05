@@ -26,6 +26,7 @@ from fancy_dataclass.utils import (
     check_dataclass,
     eval_type_str,
     get_annotations,
+    get_default_field_value,
     get_version_string,
     issubclass_safe,
     type_is_optional,
@@ -493,11 +494,8 @@ class CLIDataclass(DocDataclass):
         if 'action' not in kwargs:
             kwargs['action'] = action
         # determine the default value
-        if fld.default == MISSING:
-            if fld.default_factory != MISSING:
-                kwargs['default'] = fld.default_factory()
-        else:
-            kwargs['default'] = fld.default
+        if (default := get_default_field_value(fld)) is not MISSING:
+            kwargs['default'] = default
         # get the names of the arguments associated with the field
         args = settings.args
         if args is not None:
@@ -725,11 +723,7 @@ class CLIDataclass(DocDataclass):
                     elif issubclass_safe(origin_type, tuple):
                         val = tuple(val)
                 kwargs[name] = val
-            elif (
-                type_is_optional(cast(type, fld.type))
-                and (fld.default == MISSING)
-                and (fld.default_factory == MISSING)
-            ):
+            elif type_is_optional(cast(type, fld.type)) and (get_default_field_value(fld) is MISSING):
                 # positional optional argument with no default: fill in None
                 kwargs[name] = None
         return cls(**kwargs)

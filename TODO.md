@@ -7,7 +7,6 @@
 - `SQLDataclass`
   - Test `table_name`
   - Update `type_is_optional`, `type_is_union` to unwrap
-  - Helper for getting default value, for use in `cli.py` and `sql.py`
   - Overhaul to eliminate `register` completely? In favor of doing so in `__init_subclass__` and passing all kwargs there.
     - `sql_table_kwargs`
   - `sql_column_name` for field override?
@@ -88,11 +87,12 @@
 - Automatic JSON schema generation (see `pydantic`)
   - Borrow/use: https://github.com/Peter554/dc_schema/tree/master?tab=MIT-1-ov-file#readme
     - Attribution?
+- Helper function to retrieve either `default` or `default_factory` from a field (can use in `cli.py`/`sql.py`).
+  - Awkward without a sentinel object (e.g. `sentinel` introduced in Py3.15)
 - More test coverage
   - More complex examples
   - Cover more data types (dynamically generate dataclass types)
 - Performance benchmarks
-  - `pydantic` might have some? Obviously won't beat those.
   - Identify bottlenecks and focus on those.
   - Memory usage & speed
   - Use __slots__? (can set this in dataclass options: does it break other things?)

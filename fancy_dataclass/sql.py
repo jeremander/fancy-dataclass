@@ -19,7 +19,7 @@ from typing_extensions import dataclass_transform
 
 from fancy_dataclass.mixin import DataclassMixin
 from fancy_dataclass.settings import FieldSettings
-from fancy_dataclass.utils import _get_origin_cached, issubclass_safe, safe_dict_update
+from fancy_dataclass.utils import _get_origin_cached, get_default_field_value, issubclass_safe, safe_dict_update
 
 
 T = TypeVar('T')
@@ -139,10 +139,8 @@ class SQLDataclass(DataclassMixin):
                     column_type = get_column_type(field_type)
                 # TODO: setting columns with nullable=False seems to break things for nested SQLDataclasses
                 column_kwargs = {}
-                if fld.default is not MISSING:
-                    column_kwargs['default'] = fld.default
-                elif fld.default_factory is not MISSING:
-                    column_kwargs['default'] = fld.default_factory
+                if (default := get_default_field_value(fld)) is not MISSING:
+                    column_kwargs['default'] = default
                 if settings.sql_primary_key:
                     column_kwargs['primary_key'] = True
                 # get additional keyword arguments from 'column' section of metadata, if present
