@@ -13,7 +13,7 @@ from typing import (
     get_args,
 )
 
-from sqlalchemy import Boolean, Column, DateTime, Integer, LargeBinary, Numeric, PickleType, String, Table
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, LargeBinary, Numeric, PickleType, String, Table
 import sqlalchemy.orm
 from typing_extensions import dataclass_transform
 
@@ -23,7 +23,7 @@ from fancy_dataclass.utils import _get_origin_cached, issubclass_safe, safe_dict
 
 
 T = TypeVar('T')
-Reg: TypeAlias = sqlalchemy.orm.decl_api.registry
+Registry: TypeAlias = sqlalchemy.orm.decl_api.registry
 
 # default sqlalchemy registry
 DEFAULT_REGISTRY = sqlalchemy.orm.registry()
@@ -55,6 +55,7 @@ def _get_base_type_for_field_type(field_type: Any) -> type:
     """Unwraps a compound type wrapping a base type."""
     origin = _get_origin_cached(field_type)
     if origin:  # compound type
+        # TODO: helper to extract optional type
         if origin in [Annotated, Union]:  # use the type of the first argument
             # column should be nullable by default if the type is optional
             tp_args = get_args(field_type)
@@ -74,15 +75,27 @@ class SQLDataclassFieldSettings(FieldSettings):
 
     Each field may define a `metadata` dict containing any of the following entries:
 
+    - `sql_column_type`: a
+    [`sqlalchemy.Column`]((https://docs.sqlalchemy.org/en/20/core/metadata.html#sqlalchemy.schema.Column) type to use
+    for this field
+    - `sql_column_kwargs`: dict of keyword arguments passed to the `sqlalchemy.Column` constructor
     - `sql_exclude`: if `True`, exclude this field as a table column (default `False`)
-    - `sql_column_kwargs`: dict of keyword arguments passed to the
-    [`Column`](https://docs.sqlalchemy.org/en/20/core/metadata.html#sqlalchemy.schema.Column) constructor
-    - `sql_type`: a SQLAlchemy column type to be used for this field
+    - `sql_primary_key`: if `True`, make this column a primary key
+    - `sql_foreign_keys`: list of foreign keys associated with this field, each a string of the form
+    `[TABLE_NAME].[COLUMN_NAME]`.
     """
 
-    sql_exclude: bool = False
+    sql_column_type: Optional[type] = None
     sql_column_kwargs: Optional[dict[str, Any]] = None
-    sql_type: Optional[type] = None
+    sql_exclude: bool = False
+    sql_primary_key: bool = False
+    sql_foreign_keys: Optional[tuple[str, ...] | list[str]] = None
+
+    def __post_init__(self) -> None:
+        if isinstance(self.sql_foreign_keys, str):
+            # generously convert string to singleton list
+            object.__setattr__(self, 'sql_foreign_keys', (self.sql_foreign_keys,))
+        super().__post_init__()
 
 
 ##########
@@ -95,10 +108,10 @@ class SQLDataclass(DataclassMixin):
     Per-field settings can be passed into the `metadata` argument of each dataclass field.
     See [`SQLDataclassFieldSettings`][fancy_dataclass.sql.SQLDataclassFieldSettings] for the full list of settings.
 
-    All dataclass fields will correspond to SQL columns unless their metadata is marked with `sql=False`.
+    All dataclass fields will be mapped to SQL columns unless their metadata is marked with `sql_exclude=True`.
 
-    Each field may also contain a `"column"` entry in its `metadata` dict. This will provide optional keyword arguments
-    to be passed to sqlalchemy's
+    Each field may also contain a `"sql_column_kwargs"` entry in its `metadata` dict. This will provide optional
+    keyword arguments to be passed to sqlalchemy's
     [`Column`](https://docs.sqlalchemy.org/en/20/core/metadata.html#sqlalchemy.schema.Column) constructor.
 
     Some types are invalid for SQL columns; if such a type occurs, a `TypeError` will be raised."""
@@ -115,33 +128,36 @@ class SQLDataclass(DataclassMixin):
         cols = {}
         for fld in fields(cls):  # type: ignore[arg-type]
             settings = cast(SQLDataclassFieldSettings, cls._field_settings(fld.name, base=SQLDataclass))
-            # nullable = False
             if settings.sql_exclude:  # skip fields whose 'sql_exclude' setting is True
                 continue
-            column_type = settings.sql_type
+            column_type = settings.sql_column_type
             field_type = _get_base_type_for_field_type(fld.type)
             if (column_type is None) and issubclass_safe(field_type, SQLDataclass):  # nested SQLDataclass
                 cols.update(field_type.get_columns())  # type: ignore[attr-defined]
             else:
                 if column_type is None:
                     column_type = get_column_type(field_type)
-                # TODO: making columns non-nullable seems to break things for nested SQLDataclasses
-                # column_kwargs = {'nullable' : nullable}
+                # TODO: setting columns with nullable=False seems to break things for nested SQLDataclasses
                 column_kwargs = {}
                 if fld.default is not MISSING:
                     column_kwargs['default'] = fld.default
                 elif fld.default_factory is not MISSING:
                     column_kwargs['default'] = fld.default_factory
+                if settings.sql_primary_key:
+                    column_kwargs['primary_key'] = True
                 # get additional keyword arguments from 'column' section of metadata, if present
                 column_kwargs.update(settings.sql_column_kwargs or {})
-                cols[fld.name] = Column(fld.name, column_type, **column_kwargs)
+                foreign_keys = [ForeignKey(key) for key in (settings.sql_foreign_keys or [])]
+                cols[fld.name] = Column(fld.name, column_type, *foreign_keys, **column_kwargs)
         return cols
 
 
 @dataclass_transform()
 def register(
-    reg: Reg = DEFAULT_REGISTRY,
-    extra_cols: Optional[dict[str, Column[Any]]] = None,
+    registry: Registry = DEFAULT_REGISTRY,
+    *,
+    table_name: Optional[str] = None,
+    extra_columns: Optional[dict[str, Column[Any]]] = None,
 ) -> Callable[[type[SQLDataclass]], type[SQLDataclass]]:
     """Decorator that registers a sqlalchemy table for a [`SQLDataclass`][fancy_dataclass.sql.SQLDataclass].
 
@@ -149,20 +165,22 @@ def register(
     to `dataclass` will be used.
 
     Args:
-        reg: `sqlalchemy` registry for mapping the class to a SQL table
-        extra_cols: Additional columns (beyond the dataclass fields) to be stored in the table
+        registry: `sqlalchemy` registry for mapping the class to a SQL table
+        table_name: name of the `sqlalchemy` table (defaults to the class name)
+        extra_columns: Additional columns (beyond the dataclass fields) to be stored in the table
 
     Returns:
         A decorator mapping a `SQLDataclass` type to a registered sqlalchemy table"""
     def _orm_table(cls: type[SQLDataclass]) -> type[SQLDataclass]:
-        if not is_dataclass(cls):
-            cls = dataclass(cls)
+        nonlocal table_name
         if not issubclass(cls, SQLDataclass):
             raise TypeError(f'{cls.__name__} is not a SQLDataclass')
+        if not is_dataclass(cls):
+            cls = dataclass(cls)
         cols: dict[str, Column[Any]] = {}
         safe_dict_update(cols, cls.get_columns())  # pyrefly: ignore[missing-attribute]
-        if extra_cols:
-            safe_dict_update(cols, extra_cols)
+        if extra_columns:
+            safe_dict_update(cols, extra_columns)
         primary_keys = [name for (name, col) in cols.items() if col.primary_key]
         if primary_keys:  # ensure primary keys come first
             new_cols = {}
@@ -175,6 +193,7 @@ def register(
                 raise ValueError(f'no primary key found for {cls.__name__!r}')
             # add an auto-incrementing primary key with '_id' column
             cols = {'_id': Column('_id', Integer, primary_key=True, autoincrement=True), **cols}
-        cls.__table__ = Table(cls.__name__, reg.metadata, *cols.values())
-        return reg.mapped(cls)
+        table_name = cls.__name__ if (table_name is None) else table_name
+        cls.__table__ = Table(table_name, registry.metadata, *cols.values())
+        return registry.mapped(cls)
     return _orm_table

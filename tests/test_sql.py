@@ -9,6 +9,7 @@ import warnings
 import numpy as np
 import pytest
 from sqlalchemy import JSON, Column, DateTime, Engine, Integer, Numeric, PickleType, String, create_engine, select, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from fancy_dataclass.mixin import DataclassMixin
@@ -33,7 +34,7 @@ class _Example(SQLDataclass):
 class Example(_Example):
     ...
 
-@register(extra_cols={'h': Column('h', Integer, primary_key=True), 'i': Column('i', String())})
+@register(extra_columns={'h': Column('h', Integer, primary_key=True), 'i': Column('i', String())})
 class ExampleWithExtra(_Example):
     ...
 
@@ -44,9 +45,9 @@ class ExampleExclude(SQLDataclass):
 
 @register()
 class MetaFields(SQLDataclass):
-    a: int = field(metadata={'sql_type': Integer})
-    b: str = field(metadata={'sql_type': String})
-    c: dict[str, Any] = field(metadata={'sql_type': JSON})
+    a: int = field(metadata={'sql_column_type': Integer})
+    b: str = field(metadata={'sql_column_type': String})
+    c: dict[str, Any] = field(metadata={'sql_column_type': JSON})
 
 @register()  # NOTE: register wraps the class into a dataclass
 class Container(SQLDataclass):
@@ -92,7 +93,7 @@ def test_schema(cls: type, columns: list[tuple[str, type]]) -> None:
     """Tests the column types of various SQLDataclasses."""
     actual_columns = [(col.name, col.type) for col in cls.__table__.columns]  # type: ignore[attr-defined]
     assert len(actual_columns) == len(columns)
-    for ((name1, tp1), (name2, tp2)) in zip(actual_columns, columns):
+    for ((name1, tp1), (name2, tp2)) in zip(actual_columns, columns, strict=True):
         assert name1 == name2
         assert isinstance(tp1, tp2)
 
@@ -108,7 +109,7 @@ def _test_sql_convert(obj: Any, session: Session) -> None:
 
 def test_example(sqlite_engine: Engine, session: Session) -> None:
     """Tests a SQLDataclass with various fields."""
-    ex = Example(3, 4.7, 'abc', datetime.now(), np.ones(5), {'a' : 1, 'b' : 2}, Obj())
+    ex = Example(3, 4.7, 'abc', datetime.now(), np.ones(5), {'a': 1, 'b': 2}, Obj())
     _test_sql_convert(ex, session)
     with sqlite_engine.connect() as conn:
         tup = next(iter(conn.execute(text('SELECT * FROM Example'))))
@@ -122,7 +123,7 @@ def test_example(sqlite_engine: Engine, session: Session) -> None:
 
 def test_example_with_extra(sqlite_engine: Engine, session: Session) -> None:
     """Tests a SQLDataclass with extra columns defined in the `register` decorator."""
-    ex = ExampleWithExtra(3, 4.7, 'abc', datetime.now(), np.ones(5), {'a' : 1, 'b' : 2}, Obj())
+    ex = ExampleWithExtra(3, 4.7, 'abc', datetime.now(), np.ones(5), {'a': 1, 'b': 2}, Obj())
     _test_sql_convert(ex, session)
     with sqlite_engine.connect() as conn:
         tup = next(iter(conn.execute(text('SELECT * FROM ExampleWithExtra'))))
@@ -133,7 +134,7 @@ def test_example_with_extra(sqlite_engine: Engine, session: Session) -> None:
 
 def test_container(session: Session) -> None:
     """Tests a container SQLDataclass which wraps another."""
-    ex = Example(3, 4.7, 'abc', datetime.now(), np.ones(5), {'a' : 1, 'b' : 2}, Obj())
+    ex = Example(3, 4.7, 'abc', datetime.now(), np.ones(5), {'a': 1, 'b': 2}, Obj())
     container = Container(ex)
     _test_sql_convert(container, session)
 
@@ -180,19 +181,35 @@ def test_register_invalid_type() -> None:
             _ = register()(cls)  # type: ignore[arg-type]
 
 def test_dataclass_params() -> None:
-    """Tests the dataclass parameters when using register with or without an inner dataclass decorator."""
+    """Tests the dataclass parameters when using register with different orderings of decorators."""
+    def _check_class(cls: type[SQLDataclass], **kwargs: Any) -> None:
+        assert is_dataclass(cls)
+        params = cls.__dataclass_params__  # type: ignore[attr-defined]
+        for (key, val) in kwargs.items():
+            assert getattr(params, key) == val
     @register()
     class DCNoDeco(SQLDataclass):
         ...
-    assert is_dataclass(DCNoDeco)
-    params = DCNoDeco.__dataclass_params__  # type: ignore[attr-defined]
-    assert params.frozen is False
-    assert params.kw_only is False
     @register()
     @dataclass(kw_only=True, frozen=True)
-    class DCDeco(SQLDataclass):
+    class DCDecoInner(SQLDataclass):
         ...
-    assert is_dataclass(DCDeco)
-    params = DCDeco.__dataclass_params__  # type: ignore[attr-defined]
-    assert params.frozen is True
-    assert params.kw_only is True
+    @dataclass(kw_only=True, frozen=True)
+    @register()
+    class DCDecoOuter(SQLDataclass):
+        ...
+    _check_class(DCNoDeco, frozen=False, kw_only=False)
+    _check_class(DCDecoInner, frozen=True, kw_only=True)
+    _check_class(DCDecoOuter, frozen=True, kw_only=True)
+
+def test_double_register() -> None:
+    """Tests registering two classes with the same name."""
+    @register()
+    class DC(SQLDataclass):
+        ...
+    with pytest.raises(SQLAlchemyError, match="Table 'DC' is already defined"):
+        @register()
+        class DC(SQLDataclass):
+            ...
+    with pytest.raises(SQLAlchemyError, match="Table 'DC' is already defined"):
+        register()(DC)
