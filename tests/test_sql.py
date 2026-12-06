@@ -86,6 +86,11 @@ example_cols = [
     ('g', PickleType)
 ]
 
+def test_sql_registry_class_attribute() -> None:
+    """Tests the sql_registry class attribute."""
+    assert Example._sql_dataclass_settings().sql_registry is DEFAULT_REGISTRY
+    assert Example.sql_registry is DEFAULT_REGISTRY
+
 @pytest.mark.parametrize(['cls', 'columns'], [
     (Example, example_cols),
     (ExampleWithExtra, [('h', Integer)] + example_cols[1:] + [('i', String)]),

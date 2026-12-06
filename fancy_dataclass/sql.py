@@ -143,6 +143,9 @@ class SQLDataclass(DataclassMixin):
     __field_settings_type__ = SQLDataclassFieldSettings
     __table__: ClassVar[Table]
 
+    # sqlalchemy.orm.registry object used to map the class to a SQL table
+    sql_registry: ClassVar[Registry]
+
     @classmethod
     def _sql_dataclass_settings(cls) -> SQLDataclassSettings:
         return cast(SQLDataclassSettings, cls._class_settings(base=SQLDataclass))
@@ -172,6 +175,8 @@ class SQLDataclass(DataclassMixin):
         table_name = cls.__name__ if (settings.sql_table_name is None) else settings.sql_table_name
         cls.__table__ = Table(table_name, settings.sql_registry.metadata, *cols.values())
         settings.sql_registry.map_imperatively(cls, cls.__table__)
+        # store the registry object as a class attribute
+        cls.sql_registry = settings.sql_registry
 
     @classmethod
     def _get_columns_for_field(cls, fld: Field[Any]) -> dict[str, Column[Any]]:
