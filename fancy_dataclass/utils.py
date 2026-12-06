@@ -245,6 +245,46 @@ def get_annotated_elements(tp: TypeLike) -> Optional[tuple[TypeLike, tuple[Any, 
     args = get_args(tp)
     return (args[0], args[1:])
 
+def eval_type_str(type_str: str) -> type:
+    """Gets the fully-evaluated type from a "stringized" type.
+
+    Args:
+        type_str: String representing a type
+
+    Returns:
+        Fully evaluated type"""
+    # TODO: this may become obsolete once PEP 649 becomes available
+    # see: https://peps.python.org/pep-0649
+    tp = None
+    if '.' in type_str:  # fully qualified: import module and retrieve the type
+        with suppress(ModuleNotFoundError):
+            tp = get_object_from_fully_qualified_name(type_str)
+    # otherwise, a builtin type, locally defined type, or type with complex annotations
+    if tp is None:
+        # since names from typing/typing_extensions are common, we import all the names
+        globs = {}
+        for mod_name in ['typing_extensions', 'typing']:
+            mod = importlib.import_module(mod_name)
+            globs[mod_name] = mod
+            globs.update(mod.__dict__)
+        globs.update(globals())
+        try:
+            tp = eval(type_str, globs)
+        except NameError:
+            # NOTE: globals do not get carried from up the stack.
+            # Some names may be missing, so we include them here.
+            globs = {**_get_all_stack_variables(), **globs}
+            tp = eval(type_str, globs)
+    return cast(type, tp)
+
+def _normalize_type(tp: str | TypeLike) -> TypeLike:
+    """Evaluates a string to a type, if the input is a string, and unwraps the type if it is wrapped in `Annotated`."""
+    if isinstance(tp, str):
+        tp = eval_type_str(tp)
+    if _get_origin_cached(tp) is Annotated:
+        return get_args(tp)[0]
+    return tp
+
 def all_subclasses(cls: type[T]) -> list[type[T]]:
     """Gets all subclasses of a given class, including the class itself.
 
@@ -445,38 +485,6 @@ def _get_all_stack_variables() -> dict[str, Any]:
         globs.update(finfo.frame.f_globals)
         globs.update(finfo.frame.f_locals)
     return globs
-
-def eval_type_str(type_str: str) -> type:
-    """Gets the fully-evaluated type from a "stringized" type.
-
-    Args:
-        type_str: String representing a type
-
-    Returns:
-        Fully evaluated type"""
-    # TODO: this may become obsolete once PEP 649 becomes available
-    # see: https://peps.python.org/pep-0649
-    tp = None
-    if '.' in type_str:  # fully qualified: import module and retrieve the type
-        with suppress(ModuleNotFoundError):
-            tp = get_object_from_fully_qualified_name(type_str)
-    # otherwise, a builtin type, locally defined type, or type with complex annotations
-    if tp is None:
-        # since names from typing/typing_extensions are common, we import all the names
-        globs = {}
-        for mod_name in ['typing_extensions', 'typing']:
-            mod = importlib.import_module(mod_name)
-            globs[mod_name] = mod
-            globs.update(mod.__dict__)
-        globs.update(globals())
-        try:
-            tp = eval(type_str, globs)
-        except NameError:
-            # NOTE: globals do not get carried from up the stack.
-            # Some names may be missing, so we include them here.
-            globs = {**_get_all_stack_variables(), **globs}
-            tp = eval(type_str, globs)
-    return cast(type, tp)
 
 def dataclass_field_type(cls: DataclassType, name: str) -> type:
     """Given a dataclass type and field name, gets the dataclass field's type annotation.

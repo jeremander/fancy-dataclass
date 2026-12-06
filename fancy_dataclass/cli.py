@@ -22,10 +22,9 @@ from fancy_dataclass.settings import FieldSettings, MixinSettings
 from fancy_dataclass.utils import (
     _UNION_TYPES,
     AnyVersion,
+    _normalize_type,
     camel_case_to_kebab_case,
     check_dataclass,
-    eval_type_str,
-    get_annotations,
     get_default_field_value,
     get_version_string,
     issubclass_safe,
@@ -431,11 +430,7 @@ class CLIDataclass(DocDataclass):
             return
         # determine the type of the parser argument for the field
         tp: type = settings.type or fld.type  # type: ignore[assignment]
-        if isinstance(tp, str):  # resolve type
-            tp = get_annotations(cls)[name]
-            assert isinstance(tp, str)
-            if isinstance(tp, str):
-                tp = eval_type_str(tp)
+        tp = cast(type, _normalize_type(tp))
         action = settings.action or 'store'
         origin_type = get_origin(tp)
         if origin_type is not None:  # compound type
@@ -656,10 +651,7 @@ class CLIDataclass(DocDataclass):
         d = {}
         for fld in fields(cls):  # type: ignore[arg-type]
             is_nested_field = False
-            if isinstance(fld.type, str):
-                tp = eval_type_str(fld.type)
-            else:
-                tp = cast(type, fld.type)
+            tp = cast(type, _normalize_type(fld.type))
             dest = fld.metadata.get('dest', fld.name)
             is_optional = type_is_optional(tp)
             if is_optional:
@@ -682,7 +674,7 @@ class CLIDataclass(DocDataclass):
         return d
 
     @classmethod
-    def from_args(cls, args: Namespace) -> Self:  # noqa: C901
+    def from_args(cls, args: Namespace) -> Self:
         """Constructs an instance of the class from a `Namespace` object.
 
         Args:
@@ -694,10 +686,7 @@ class CLIDataclass(DocDataclass):
         kwargs = {}
         for fld in fields(cls):  # type: ignore[arg-type]
             name = fld.name
-            if isinstance(fld.type, str):
-                tp = eval_type_str(fld.type)
-            else:
-                tp = fld.type
+            tp = cast(type, _normalize_type(fld.type))
             is_subcommand = fld.metadata.get('subcommand', False)
             origin_type = get_origin(tp)
             if origin_type in _UNION_TYPES:

@@ -184,7 +184,7 @@ def test_dataclass_params() -> None:
     """Tests the dataclass parameters when using register with different orderings of decorators."""
     def _check_class(cls: type[SQLDataclass], **kwargs: Any) -> None:
         assert is_dataclass(cls)
-        params = cls.__dataclass_params__  # type: ignore[attr-defined]
+        params = cls.__dataclass_params__  # pyrefly: ignore[missing-attribute]
         for (key, val) in kwargs.items():
             assert getattr(params, key) == val
     @register()

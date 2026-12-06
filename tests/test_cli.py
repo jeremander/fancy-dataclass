@@ -360,6 +360,12 @@ def test_argparse_options() -> None:
     class DC24(CLIDataclass):
         x: int = field(default=1, metadata={'args': ['-x'], 'required': True})
     check_invalid_args(DC24, [], 'required: -x')
+    # optional option (Annotated Optional)
+    @dataclass
+    class DC25(CLIDataclass):
+        opt: Annotated[Optional[int], Doc('annotated')]
+    assert DC25.from_cli_args(['--opt', '1']).opt == 1
+    assert DC25.from_cli_args([]).opt is None
 
 def test_choices() -> None:
     """Tests how choices and Literal-typed fields are handled (including with compound types)."""
