@@ -1,6 +1,6 @@
 from collections.abc import Callable, Iterator
 from contextlib import nullcontext
-from dataclasses import dataclass, field
+from dataclasses import FrozenInstanceError, dataclass, field
 from datetime import datetime
 from pathlib import Path
 import pickle
@@ -18,6 +18,10 @@ from typing_extensions import Doc
 from fancy_dataclass.sql import DEFAULT_REGISTRY, SQLDataclass, create_all_tables, drop_all_tables
 
 
+####################
+# HELPER FUNCTIONS #
+####################
+
 def table_exists(engine: Engine, table_name: str) -> bool:
     """Returns True if the given engine has a table with the given name."""
     return sqlalchemy.inspect(engine).has_table(table_name)
@@ -28,9 +32,13 @@ def check_tables_exist(engine: Engine, tables: dict[str, bool]) -> None:
         assert table_exists(engine, table_name) == exists
 
 
+###################
+# EXAMPLE CLASSES #
+###################
+
 @dataclass
 class Obj:
-    pass
+    """A plain dataclass."""
 
 @dataclass
 class _Example(SQLDataclass):
@@ -79,6 +87,11 @@ _GLOBAL_SQL_TABLE_NAMES = {cls.__table__.name for cls in [  # type: ignore[attr-
     Container,
 ]}
 
+
+############
+# FIXTURES #
+############
+
 @pytest.fixture
 def sqlite_engine(tmpdir: Path) -> Iterator[Engine]:
     path = f'sqlite:///{tmpdir}/test.sqlite'
@@ -107,7 +120,17 @@ def session(sqlite_engine: Engine) -> Iterator[Session]:
     finally:
         sess.close()
 
-example_cols = [
+
+#########
+# TESTS #
+#########
+
+def test_sql_registry_class_attribute() -> None:
+    """Tests the sql_registry class attribute."""
+    assert Example._sql_dataclass_settings().sql_registry is DEFAULT_REGISTRY
+    assert Example.sql_registry is DEFAULT_REGISTRY
+
+EXAMPLE_COLS = [
     ('_id', Integer),
     ('a', Integer),
     ('b', Numeric),
@@ -118,15 +141,10 @@ example_cols = [
     ('g', PickleType)
 ]
 
-def test_sql_registry_class_attribute() -> None:
-    """Tests the sql_registry class attribute."""
-    assert Example._sql_dataclass_settings().sql_registry is DEFAULT_REGISTRY
-    assert Example.sql_registry is DEFAULT_REGISTRY
-
 @pytest.mark.parametrize(['cls', 'columns'], [
-    (Example, example_cols),
-    (ExampleWithExtra, [('h', Integer)] + example_cols[1:] + [('i', String)]),
-    (Container, example_cols + [('tag', String)]),
+    (Example, EXAMPLE_COLS),
+    (ExampleWithExtra, [('h', Integer)] + EXAMPLE_COLS[1:] + [('i', String)]),
+    (Container, EXAMPLE_COLS + [('tag', String)]),
     (MetaFields, [('_id', Integer), ('a', Integer), ('b', String), ('c', JSON)]),
 ])
 def test_schema(cls: type, columns: list[tuple[str, type]]) -> None:
@@ -179,7 +197,16 @@ def test_container(session: Session) -> None:
     container = Container(ex)
     _test_sql_round_trip(container, session)
 
+def test_frozen_dataclass_invalid() -> None:
+    """Tests that we cannot instantiate a frozen dataclass that is a subclass of SQLDataclass."""
+    @dataclass(frozen=True)
+    class DCFrozen(SQLDataclass):
+        ...
+    with pytest.raises(FrozenInstanceError, match='cannot assign to field'):
+        _ = DCFrozen()
+
 def test_annotated_type() -> None:
+    """Tests an Annotated field."""
     @dataclass
     class DCAnnotated(SQLDataclass):
         x: Annotated[int, Doc('x')]
@@ -276,6 +303,41 @@ def test_sql_exclude(sqlite_engine: Engine, session: Session) -> None:
     result = results[0]
     assert result.x == 1
     assert not hasattr(result, 'y')
+
+@pytest.mark.parametrize('autoincrement', [None, 'auto', False, True])
+def test_autoincrement(sqlite_engine: Engine, autoincrement: Optional[str | bool]) -> None:
+    """Tests auto-incrementing behavior of a primary key field."""
+    metadata: dict[str, Any] = {'sql_primary_key': True}
+    if autoincrement is not None:
+        metadata['sql_column_kwargs'] = {'autoincrement': autoincrement}
+    SessionLocal = sessionmaker(bind=sqlite_engine)
+    does_autoincrement = autoincrement is not False
+    @dataclass
+    class DC(SQLDataclass):
+        x: Optional[int] = field(default=None, metadata=metadata)
+    DC.create_table(sqlite_engine)
+    with SessionLocal() as session:
+        obj1 = DC()
+        assert obj1.x is None
+        session.add(obj1)
+        assert obj1.x is None
+        if does_autoincrement:
+            session.commit()
+            # NOTE: object has mutated
+            # TODO: what if the class is frozen?
+            assert obj1.x == 1
+            assert session.query(DC).one() == obj1
+        else:
+            # cannot set None as the primary key value without auto-incrementing
+            with pytest.raises(SQLAlchemyError, match='Instance .* has a NULL identity key'):
+                session.commit()
+            session.rollback()
+            assert obj1.x is None
+        obj2 = DC(x=123)
+        session.add(obj2)
+        session.commit()
+        objs = list(session.query(DC).all())
+        assert objs[-1] == obj2
 
 @pytest.mark.parametrize('check', [False, True])
 def test_create_table(sqlite_engine: Engine, check: bool) -> None:

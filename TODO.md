@@ -5,7 +5,8 @@
 ## v0.13.0
 
 - `SQLDataclass`
-  - `sql_autoincrement` field setting?
+  - Forbid setting `frozen=True` at post-wrap time?
+  - When using a base class, may not want to register/create the base automatically...
   - Automatic integer auto-increment primary key column via class settings
     - Already adds this, but make a flag to toggle it off
   - Support relationships
