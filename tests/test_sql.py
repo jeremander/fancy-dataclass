@@ -22,6 +22,11 @@ def table_exists(engine: Engine, table_name: str) -> bool:
     """Returns True if the given engine has a table with the given name."""
     return sqlalchemy.inspect(engine).has_table(table_name)
 
+def check_tables_exist(engine: Engine, tables: dict[str, bool]) -> None:
+    """Checks whether certain tables exist or do not for the given engine."""
+    for (table_name, exists) in tables.items():
+        assert table_exists(engine, table_name) == exists
+
 
 @dataclass
 class Obj:
@@ -194,12 +199,23 @@ def test_sql_exclude(sqlite_engine: Engine, session: Session) -> None:
 def test_duplicate_class_name() -> None:
     """Tests that creating two SQLDataclass subclasses with the same name results in an error."""
     @dataclass
-    class DC(SQLDataclass):
+    class DCDuplicate(SQLDataclass):
         ...
-    with pytest.raises(SQLAlchemyError, match="Table 'DC' is already defined"):
+    with pytest.raises(SQLAlchemyError, match="Table 'DCDuplicate' is already defined"):
         @dataclass
-        class DC(SQLDataclass):
+        class DCDuplicate(SQLDataclass):
             ...
+
+def test_sql_table_kwargs() -> None:
+    """Tests the sql_table_kwargs class setting."""
+    comment = 'abc'
+    info = {'key': 'val'}
+    @dataclass
+    class DCTableKwargs(SQLDataclass, sql_table_kwargs={'info': info, 'comment': comment}):
+        ...
+    table = DCTableKwargs.__table__
+    assert table.info == info
+    assert table.comment == comment
 
 @pytest.mark.parametrize('check', [False, True])
 def test_create_table(sqlite_engine: Engine, check: bool) -> None:
@@ -227,10 +243,6 @@ def test_drop_table(sqlite_engine: Engine, check: bool) -> None:
         Example.drop_table(sqlite_engine, check=check)
     assert not exists()
 
-def _check_tables_exist(engine: Engine, tables: dict[str, bool]) -> None:
-    for (table_name, exists) in tables.items():
-        assert table_exists(engine, table_name) == exists
-
 @pytest.mark.parametrize(['tables', 'check', 'spurious_table', 'resulting_tables'], [
     (
         None,
@@ -257,7 +269,7 @@ def _check_tables_exist(engine: Engine, tables: dict[str, bool]) -> None:
         {'Example': True, 'ExampleWithExtra': False},
     ),
     (
-        [Example.__sql_table__],
+        [Example.__table__],
         True,
         False,
         {'Example': True, 'ExampleWithExtra': False},
@@ -292,13 +304,13 @@ def test_create_all_tables(
     ctx = pytest.raises(ValueError, match="table .* does not exist in registry") if spurious_table else nullcontext()
     with ctx:
         create_all_tables(sqlite_engine, DEFAULT_REGISTRY, tables=tables, check=check)
-    _check_tables_exist(sqlite_engine, resulting_tables)
+    check_tables_exist(sqlite_engine, resulting_tables)
     if spurious_table:
         return
     ctx = nullcontext() if check else pytest.raises(SQLAlchemyError, match='table .* already exists')
     with ctx:
         create_all_tables(sqlite_engine, DEFAULT_REGISTRY, tables=tables, check=check)
-    _check_tables_exist(sqlite_engine, resulting_tables)
+    check_tables_exist(sqlite_engine, resulting_tables)
 
 @pytest.mark.parametrize(['tables', 'check', 'spurious_table', 'resulting_tables'], [
     (
@@ -326,7 +338,7 @@ def test_create_all_tables(
         {'Example': False, 'ExampleWithExtra': True},
     ),
     (
-        [Example.__sql_table__],
+        [Example.__table__],
         True,
         False,
         {'Example': False, 'ExampleWithExtra': True},
@@ -362,10 +374,10 @@ def test_drop_all_tables(
     ctx = pytest.raises(ValueError, match="table .* does not exist in registry") if spurious_table else nullcontext()
     with ctx:
         drop_all_tables(sqlite_engine, DEFAULT_REGISTRY, tables=tables, check=check)
-    _check_tables_exist(sqlite_engine, resulting_tables)
+    check_tables_exist(sqlite_engine, resulting_tables)
     if spurious_table:
         return
     ctx = nullcontext() if check else pytest.raises(SQLAlchemyError, match='no such table')
     with ctx:
         drop_all_tables(sqlite_engine, DEFAULT_REGISTRY, tables=tables, check=check)
-    _check_tables_exist(sqlite_engine, resulting_tables)
+    check_tables_exist(sqlite_engine, resulting_tables)

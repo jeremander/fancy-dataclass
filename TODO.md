@@ -5,7 +5,6 @@
 ## v0.13.0
 
 - `SQLDataclass`
-  - `sql_table_kwargs`
   - Test `sql_table_name`
   - `sql_column_name` for field override?
   - `sql_autoincrement` field setting?

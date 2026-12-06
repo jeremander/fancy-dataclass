@@ -103,11 +103,13 @@ class SQLDataclassSettings(MixinSettings):
     for mapping the class to a SQL table
     - `sql_table_name`: name of the `sqlalchemy` table (defaults to the class name)
     - `sql_extra_columns`: additional columns (beyond the dataclass fields) to be stored in the table
+    - `sql_table_kwargs`: keyword arguments to be passed to the `sqlalchemy.Table` constructor for the class's table
     """
 
     sql_registry: Registry = DEFAULT_REGISTRY
     sql_table_name: Optional[str] = None
     sql_extra_columns: Optional[dict[str, Column[Any]]] = None
+    sql_table_kwargs: Optional[dict[str, Any]] = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -162,7 +164,7 @@ class SQLDataclass(DataclassMixin):
     __field_settings_type__ = SQLDataclassFieldSettings
 
     # sqlalchemy.Table object backing this class
-    __sql_table__: ClassVar[Table]
+    __table__: ClassVar[Table]
     # sqlalchemy.orm.registry object used to map the class to a SQL table
     sql_registry: ClassVar[Registry]
 
@@ -193,8 +195,9 @@ class SQLDataclass(DataclassMixin):
             # add an auto-incrementing primary key with '_id' column
             cols = {'_id': Column('_id', Integer, primary_key=True, autoincrement=True), **cols}
         table_name = cls.__name__ if (settings.sql_table_name is None) else settings.sql_table_name
-        cls.__sql_table__ = Table(table_name, settings.sql_registry.metadata, *cols.values())
-        settings.sql_registry.map_imperatively(cls, cls.__sql_table__)
+        table_kwargs = {} if (settings.sql_table_kwargs is None) else settings.sql_table_kwargs
+        cls.__table__ = Table(table_name, settings.sql_registry.metadata, *cols.values(), **table_kwargs)
+        settings.sql_registry.map_imperatively(cls, cls.__table__)
         # store the registry object as a class attribute
         cls.sql_registry = settings.sql_registry
 
@@ -241,7 +244,7 @@ class SQLDataclass(DataclassMixin):
         Args:
             bind: `sqlalchemy.Engine` or `sqlalchemy.Connection` establishing the SQL connection
             check: if the table already exists, do nothing if `True` and error if `False`"""
-        cls.__sql_table__.create(bind, checkfirst=check)
+        cls.__table__.create(bind, checkfirst=check)
 
     @classmethod
     def drop_table(cls, bind: Bind, *, check: bool = False) -> None:
@@ -250,7 +253,7 @@ class SQLDataclass(DataclassMixin):
         Args:
             bind: `sqlalchemy.Engine` or `sqlalchemy.Connection` establishing the SQL connection
             check: if the table does not exist, do nothing if `True` and error if `False`"""
-        cls.__sql_table__.drop(bind, checkfirst=check)
+        cls.__table__.drop(bind, checkfirst=check)
 
 
 ##########################
@@ -268,7 +271,7 @@ def _get_tables_for_registry(
     table_list = []
     for obj in tables:
         if issubclass_safe(obj, SQLDataclass):
-            table = obj.__sql_table__  # type: ignore[union-attr]
+            table = obj.__table__  # type: ignore[union-attr]
         elif isinstance(obj, str):
             if obj not in registry.metadata.tables:
                 raise ValueError(f'table {obj!r} does not exist in registry')
