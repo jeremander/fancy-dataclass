@@ -327,7 +327,7 @@ class CLIDataclass(DocDataclass):
             if subcommand is None:
                 # check field type is CLIDataclass or Union thereof
                 subcommand = fld.name
-                tp = cast(type, fld.type)
+                tp = cast(type, _normalize_type(fld.type))
                 if issubclass_safe(tp, CLIDataclass):
                     continue
                 err = TypeError(

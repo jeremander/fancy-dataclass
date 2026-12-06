@@ -929,6 +929,20 @@ def test_subcommand(capsys: pytest.CaptureFixture[str]) -> None:
     action = p._subparsers._actions[1]
     assert isinstance(action, _SubParsersAction)
     assert action.choices['sub8'].formatter_class is HelpFormatter
+    # Annotated union
+    @dataclass
+    class DCSub14(CLIDataclass):
+        option: Annotated[Sub1 | Sub2, Doc('annotated')] = field(
+            metadata={'subcommand': True, 'help': 'choose a subcommand'}
+        )
+    settings = DCSub14._class_settings(base=CLIDataclass)
+    assert isinstance(settings, CLIDataclassSettings)
+    assert settings.command_name == 'dc-sub14'
+    assert DCSub14.subcommand_field_name == 'option'
+    assert DCSub14(Sub1(1, 2)).subcommand_name == 'sub1'
+    assert DCSub14(Sub2(1, 2)).subcommand_name == 'my-subcommand'  # type: ignore[arg-type]
+    help_str = DCSub14.make_parser().format_help()
+    assert re.search('first subcommand.*second subcommand', help_str, re.DOTALL)
 
 def test_boolean_flag() -> None:  # novermin
     """Tests the behavior of boolean fields in a CLIDataclass."""

@@ -733,6 +733,23 @@ def test_list_subclass() -> None:
     obj = DC2(GenericList([1]))
     _test_dict_round_trip(obj, d)
 
+def test_annotated_union() -> None:
+    """Tests a field which is an Annotated union type."""
+    @dataclass
+    class DC1(DictDataclass):
+        x: Annotated[Optional[int], Doc('x')]
+    assert DC1.from_dict({'x': 1}) == DC1(1)
+    assert DC1.from_dict({'x': None}) == DC1(None)
+    with pytest.raises(FieldTypeValidationError, match="field 'x' .* does not match expected type"):
+        _ = DC1.from_dict({'x': 'a'})
+    @dataclass
+    class DC2(DictDataclass):
+        x: Annotated[int | str, Doc('x')]
+    assert DC2.from_dict({'x': 1}) == DC2(1)
+    assert DC2.from_dict({'x': 'a'}) == DC2('a')
+    with pytest.raises(FieldTypeValidationError, match="field 'x' .* does not match expected type"):
+        _ = DC1.from_dict({'x': 1.2})
+
 @pytest.mark.parametrize('class_validate', [False, True])
 @pytest.mark.parametrize('field_validate', [None, False, True])
 def test_validate_basic(class_validate: bool, field_validate: Optional[bool]) -> None:
