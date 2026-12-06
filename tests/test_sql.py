@@ -1,6 +1,6 @@
 from collections.abc import Callable, Iterator
 from contextlib import nullcontext
-from dataclasses import FrozenInstanceError, dataclass, field
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 import pickle
@@ -198,12 +198,11 @@ def test_container(session: Session) -> None:
     _test_sql_round_trip(container, session)
 
 def test_frozen_dataclass_invalid() -> None:
-    """Tests that we cannot instantiate a frozen dataclass that is a subclass of SQLDataclass."""
-    @dataclass(frozen=True)
-    class DCFrozen(SQLDataclass):
-        ...
-    with pytest.raises(FrozenInstanceError, match='cannot assign to field'):
-        _ = DCFrozen()
+    """Tests that we cannot even declare a frozen dataclass that is a subclass of SQLDataclass."""
+    with pytest.raises(TypeError, match='cannot make dataclass with frozen=True when inheriting from SQLDataclass'):
+        @dataclass(frozen=True)
+        class DCFrozen(SQLDataclass):
+            ...
 
 def test_annotated_type() -> None:
     """Tests an Annotated field."""

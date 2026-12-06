@@ -5,11 +5,11 @@
 ## v0.13.0
 
 - `SQLDataclass`
-  - Forbid setting `frozen=True` at post-wrap time?
   - When using a base class, may not want to register/create the base automatically...
   - Automatic integer auto-increment primary key column via class settings
     - Already adds this, but make a flag to toggle it off
   - Support relationships
+    - Should they be explicit fields or no? How to exclude from `__init__`?
   - Full test coverage
   - Fully update docs
     - No more `register`

@@ -182,6 +182,8 @@ class SQLDataclass(DataclassMixin):
     @override
     def __post_dataclass_wrap__(cls) -> None:
         super().__post_dataclass_wrap__()
+        if cls.__dataclass_params__.frozen:  # type: ignore[attr-defined]
+            raise TypeError('cannot make dataclass with frozen=True when inheriting from SQLDataclass')
         settings = cls._sql_dataclass_settings()
         cols: dict[str, Column[Any]] = {}
         safe_dict_update(cols, cls.get_columns())  # pyrefly: ignore[missing-attribute]
