@@ -5,11 +5,6 @@
 ## v0.13.0
 
 - `SQLDataclass`
-  - Overhaul to eliminate `register` completely? In favor of doing so in `__init_subclass__` and passing all kwargs there.
-    - Create tables
-      - `create_all_tables` classmethod (or maybe just top-level function?), taking optional registry and list of tables
-    - Drop tables
-      - `drop_all_tables`
   - `sql_table_kwargs`
   - Test `sql_table_name`
   - `sql_column_name` for field override?

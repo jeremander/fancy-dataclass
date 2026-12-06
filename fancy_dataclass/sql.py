@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from dataclasses import MISSING, Field, dataclass, fields
 from datetime import datetime
 from typing import (
@@ -47,7 +48,11 @@ Bind: TypeAlias = Engine | Connection
 DEFAULT_REGISTRY = sqlalchemy.orm.registry()
 
 
-def get_column_type(tp: type) -> type:
+####################
+# HELPER FUNCTIONS #
+####################
+
+def _get_column_type(tp: type) -> type:
     """Converts from a Python type to a corresponding sqlalchemy column type.
 
     Args:
@@ -205,7 +210,7 @@ class SQLDataclass(DataclassMixin):
         if column_type is None:
             if issubclass_safe(tp, SQLDataclass):  # nested SQLDataclass
                 return cast(type[SQLDataclass], tp).get_columns()
-            column_type = get_column_type(tp)
+            column_type = _get_column_type(tp)
         # TODO: setting columns with nullable=False seems to break things for nested SQLDataclasses
         column_kwargs = {}
         if (default := get_default_field_value(fld)) is not MISSING:
@@ -246,3 +251,69 @@ class SQLDataclass(DataclassMixin):
             bind: `sqlalchemy.Engine` or `sqlalchemy.Connection` establishing the SQL connection
             check: if the table does not exist, do nothing if `True` and error if `False`"""
         cls.__sql_table__.drop(bind, checkfirst=check)
+
+
+##########################
+# BULK TABLE CREATE/DROP #
+##########################
+
+def _get_tables_for_registry(
+    registry: Registry,
+    tables: Optional[Sequence[type[SQLDataclass] | str | Table]],
+) -> Optional[list[Table]]:
+    """Helper function which converts a sequence of `SQLDataclass` subclasses, table names, or `Table` objects to a list
+    of `Table` objects."""
+    if tables is None:
+        return None
+    table_list = []
+    for obj in tables:
+        if issubclass_safe(obj, SQLDataclass):
+            table = obj.__sql_table__  # type: ignore[union-attr]
+        elif isinstance(obj, str):
+            if obj not in registry.metadata.tables:
+                raise ValueError(f'table {obj!r} does not exist in registry')
+            table = registry.metadata.tables[obj]
+        elif isinstance(obj, Table):
+            table = obj
+        else:
+            raise TypeError(f'invalid table type {type(obj).__name__}')
+        table_list.append(table)
+    return table_list
+
+def create_all_tables(
+    bind: Bind,
+    registry: Registry = DEFAULT_REGISTRY,
+    *,
+    tables: Optional[Sequence[type[SQLDataclass] | str | Table]] = None,
+    check: bool = True,
+) -> None:
+    """Creates multiple tables in a registry (by default, all of them).
+
+    Args:
+        bind: `sqlalchemy.Engine` or `sqlalchemy.Connection` establishing the SQL connection
+        registry: `sqlalchemy.orm.Registry` which has registered the database tables (if omitted, uses
+        `fancy_dataclass.sql.DEFAULT_REGISTRY`)
+        tables: list of `SQLDataclass` subclasses, table names, or `Table` objects, which should be a subset of the
+        registered ones
+        check: if a table already exists, do nothing if `True` and error if `False`"""
+    table_list = _get_tables_for_registry(registry, tables)
+    registry.metadata.create_all(bind, tables=table_list, checkfirst=check)
+
+def drop_all_tables(
+    bind: Bind,
+    registry: Registry = DEFAULT_REGISTRY,
+    *,
+    tables: Optional[Sequence[type[SQLDataclass] | str | Table]] = None,
+    check: bool = True,
+) -> None:
+    """Drops multiple tables in a registry (by default, all of them).
+
+    Args:
+        bind: `sqlalchemy.Engine` or `sqlalchemy.Connection` establishing the SQL connection
+        registry: `sqlalchemy.orm.Registry` which has registered the database tables (if omitted, uses
+        `fancy_dataclass.sql.DEFAULT_REGISTRY`)
+        tables: list of `SQLDataclass` subclasses, table names, or `Table` objects, which should be a subset of the
+        registered ones
+        check: if a table does not exist, do nothing if `True` and error if `False`"""
+    table_list = _get_tables_for_registry(registry, tables)
+    registry.metadata.drop_all(bind, tables=table_list, checkfirst=check)

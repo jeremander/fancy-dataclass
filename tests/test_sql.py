@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 import pickle
-from typing import Annotated, Any
+from typing import Annotated, Any, Optional
 import warnings
 
 import numpy as np
@@ -15,7 +15,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 from typing_extensions import Doc
 
-from fancy_dataclass.sql import DEFAULT_REGISTRY, SQLDataclass
+from fancy_dataclass.sql import DEFAULT_REGISTRY, SQLDataclass, create_all_tables, drop_all_tables
 
 
 def table_exists(engine: Engine, table_name: str) -> bool:
@@ -226,3 +226,146 @@ def test_drop_table(sqlite_engine: Engine, check: bool) -> None:
     with ctx:
         Example.drop_table(sqlite_engine, check=check)
     assert not exists()
+
+def _check_tables_exist(engine: Engine, tables: dict[str, bool]) -> None:
+    for (table_name, exists) in tables.items():
+        assert table_exists(engine, table_name) == exists
+
+@pytest.mark.parametrize(['tables', 'check', 'spurious_table', 'resulting_tables'], [
+    (
+        None,
+        True,
+        False,
+        {'Example': True, 'ExampleWithExtra': True},
+    ),
+    (
+        None,
+        False,
+        False,
+        {'Example': True, 'ExampleWithExtra': True},
+    ),
+    (
+        ['Example'],
+        True,
+        False,
+        {'Example': True, 'ExampleWithExtra': False},
+    ),
+    (
+        [Example],
+        True,
+        False,
+        {'Example': True, 'ExampleWithExtra': False},
+    ),
+    (
+        [Example.__sql_table__],
+        True,
+        False,
+        {'Example': True, 'ExampleWithExtra': False},
+    ),
+    (
+        [Example, 'ExampleWithExtra'],
+        True,
+        False,
+        {'Example': True, 'ExampleWithExtra': True},
+    ),
+    (
+        ['Fake'],
+        True,
+        True,
+        {},
+    ),
+    (
+        ['Example', 'Fake'],
+        True,
+        True,
+        {},
+    ),
+])
+def test_create_all_tables(
+    sqlite_engine: Engine,
+    check: bool,
+    tables: Optional[list[Any]],
+    spurious_table: bool,
+    resulting_tables: dict[str, bool],
+) -> None:
+    """Tests the create_all_tables function."""
+    ctx = pytest.raises(ValueError, match="table .* does not exist in registry") if spurious_table else nullcontext()
+    with ctx:
+        create_all_tables(sqlite_engine, DEFAULT_REGISTRY, tables=tables, check=check)
+    _check_tables_exist(sqlite_engine, resulting_tables)
+    if spurious_table:
+        return
+    ctx = nullcontext() if check else pytest.raises(SQLAlchemyError, match='table .* already exists')
+    with ctx:
+        create_all_tables(sqlite_engine, DEFAULT_REGISTRY, tables=tables, check=check)
+    _check_tables_exist(sqlite_engine, resulting_tables)
+
+@pytest.mark.parametrize(['tables', 'check', 'spurious_table', 'resulting_tables'], [
+    (
+        None,
+        True,
+        False,
+        {'Example': False, 'ExampleWithExtra': False},
+    ),
+    (
+        None,
+        False,
+        False,
+        {'Example': False, 'ExampleWithExtra': False},
+    ),
+    (
+        ['Example'],
+        True,
+        False,
+        {'Example': False, 'ExampleWithExtra': True},
+    ),
+    (
+        [Example],
+        True,
+        False,
+        {'Example': False, 'ExampleWithExtra': True},
+    ),
+    (
+        [Example.__sql_table__],
+        True,
+        False,
+        {'Example': False, 'ExampleWithExtra': True},
+    ),
+    (
+        [Example, 'ExampleWithExtra'],
+        True,
+        False,
+        {'Example': False, 'ExampleWithExtra': False},
+    ),
+    (
+        ['Fake'],
+        True,
+        True,
+        {'Example': True, 'ExampleWithExtra': True},
+    ),
+    (
+        ['Example', 'Fake'],
+        True,
+        True,
+        {'Example': True, 'ExampleWithExtra': True},
+    ),
+])
+def test_drop_all_tables(
+    sqlite_engine: Engine,
+    tables: Optional[list[Any]],
+    check: bool,
+    spurious_table: bool,
+    resulting_tables: dict[str, bool],
+) -> None:
+    """Tests the drop_all_tables function."""
+    create_all_tables(sqlite_engine, DEFAULT_REGISTRY, check=False)
+    ctx = pytest.raises(ValueError, match="table .* does not exist in registry") if spurious_table else nullcontext()
+    with ctx:
+        drop_all_tables(sqlite_engine, DEFAULT_REGISTRY, tables=tables, check=check)
+    _check_tables_exist(sqlite_engine, resulting_tables)
+    if spurious_table:
+        return
+    ctx = nullcontext() if check else pytest.raises(SQLAlchemyError, match='no such table')
+    with ctx:
+        drop_all_tables(sqlite_engine, DEFAULT_REGISTRY, tables=tables, check=check)
+    _check_tables_exist(sqlite_engine, resulting_tables)
