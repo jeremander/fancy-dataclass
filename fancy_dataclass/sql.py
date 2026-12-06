@@ -10,7 +10,20 @@ from typing import (
     get_args,
 )
 
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, LargeBinary, Numeric, PickleType, String, Table
+from sqlalchemy import (
+    Boolean,
+    Column,
+    Connection,
+    DateTime,
+    Engine,
+    ForeignKey,
+    Integer,
+    LargeBinary,
+    Numeric,
+    PickleType,
+    String,
+    Table,
+)
 import sqlalchemy.orm
 from typing_extensions import override
 
@@ -28,6 +41,7 @@ from fancy_dataclass.utils import (
 
 T = TypeVar('T')
 Registry: TypeAlias = sqlalchemy.orm.decl_api.registry
+Bind: TypeAlias = Engine | Connection
 
 # default sqlalchemy registry
 DEFAULT_REGISTRY = sqlalchemy.orm.registry()
@@ -141,8 +155,9 @@ class SQLDataclass(DataclassMixin):
     __settings_type__: ClassVar[Optional[type[MixinSettings]]] = SQLDataclassSettings
     __settings__: ClassVar[Optional[MixinSettings]] = SQLDataclassSettings()
     __field_settings_type__ = SQLDataclassFieldSettings
-    __table__: ClassVar[Table]
 
+    # sqlalchemy.Table object backing this class
+    __sql_table__: ClassVar[Table]
     # sqlalchemy.orm.registry object used to map the class to a SQL table
     sql_registry: ClassVar[Registry]
 
@@ -173,8 +188,8 @@ class SQLDataclass(DataclassMixin):
             # add an auto-incrementing primary key with '_id' column
             cols = {'_id': Column('_id', Integer, primary_key=True, autoincrement=True), **cols}
         table_name = cls.__name__ if (settings.sql_table_name is None) else settings.sql_table_name
-        cls.__table__ = Table(table_name, settings.sql_registry.metadata, *cols.values())
-        settings.sql_registry.map_imperatively(cls, cls.__table__)
+        cls.__sql_table__ = Table(table_name, settings.sql_registry.metadata, *cols.values())
+        settings.sql_registry.map_imperatively(cls, cls.__sql_table__)
         # store the registry object as a class attribute
         cls.sql_registry = settings.sql_registry
 
@@ -213,3 +228,21 @@ class SQLDataclass(DataclassMixin):
         for fld in fields(cls):  # type: ignore[arg-type]
             cols.update(cls._get_columns_for_field(fld))
         return cols
+
+    @classmethod
+    def create_table(cls, bind: Bind, *, check: bool = False) -> None:
+        """Creates the SQL table backing this class.
+
+        Args:
+            bind: `sqlalchemy.Engine` or `sqlalchemy.Connection` establishing the SQL connection
+            check: if the table already exists, do nothing if `True` and error if `False`"""
+        cls.__sql_table__.create(bind, checkfirst=check)
+
+    @classmethod
+    def drop_table(cls, bind: Bind, *, check: bool = False) -> None:
+        """Drops the SQL table backing this class.
+
+        Args:
+            bind: `sqlalchemy.Engine` or `sqlalchemy.Connection` establishing the SQL connection
+            check: if the table does not exist, do nothing if `True` and error if `False`"""
+        cls.__sql_table__.drop(bind, checkfirst=check)

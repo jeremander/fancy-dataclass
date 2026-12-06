@@ -1,4 +1,5 @@
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -8,12 +9,18 @@ import warnings
 
 import numpy as np
 import pytest
+import sqlalchemy
 from sqlalchemy import JSON, Column, DateTime, Engine, Integer, Numeric, PickleType, String, create_engine, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 from typing_extensions import Doc
 
 from fancy_dataclass.sql import DEFAULT_REGISTRY, SQLDataclass
+
+
+def table_exists(engine: Engine, table_name: str) -> bool:
+    """Returns True if the given engine has a table with the given name."""
+    return sqlalchemy.inspect(engine).has_table(table_name)
 
 
 @dataclass
@@ -184,8 +191,8 @@ def test_sql_exclude(sqlite_engine: Engine, session: Session) -> None:
     assert result.x == 1
     assert not hasattr(result, 'y')
 
-def test_double_register() -> None:
-    """Tests registering two classes with the same name."""
+def test_duplicate_class_name() -> None:
+    """Tests that creating two SQLDataclass subclasses with the same name results in an error."""
     @dataclass
     class DC(SQLDataclass):
         ...
@@ -193,3 +200,29 @@ def test_double_register() -> None:
         @dataclass
         class DC(SQLDataclass):
             ...
+
+@pytest.mark.parametrize('check', [False, True])
+def test_create_table(sqlite_engine: Engine, check: bool) -> None:
+    """Tests the create_table method."""
+    exists: Callable[[], bool] = lambda: table_exists(sqlite_engine, 'Example')
+    assert not exists()
+    Example.create_table(sqlite_engine, check=check)
+    assert exists()
+    ctx = nullcontext() if check else pytest.raises(SQLAlchemyError, match='table "Example" already exists')
+    with ctx:
+        Example.create_table(sqlite_engine, check=check)
+    assert exists()
+
+@pytest.mark.parametrize('check', [False, True])
+def test_drop_table(sqlite_engine: Engine, check: bool) -> None:
+    """Tests the drop_table method."""
+    exists: Callable[[], bool] = lambda: table_exists(sqlite_engine, 'Example')
+    assert not exists()
+    Example.create_table(sqlite_engine, check=check)
+    assert exists()
+    ctx = nullcontext() if check else pytest.raises(SQLAlchemyError, match='no such table: Example')
+    Example.drop_table(sqlite_engine, check=check)
+    assert not exists()
+    with ctx:
+        Example.drop_table(sqlite_engine, check=check)
+    assert not exists()
