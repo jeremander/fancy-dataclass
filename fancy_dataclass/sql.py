@@ -1,14 +1,12 @@
 from collections.abc import Callable
-from dataclasses import MISSING, dataclass, fields, is_dataclass
+from dataclasses import MISSING, Field, dataclass, fields, is_dataclass
 from datetime import datetime
 from typing import (
-    Annotated,
     Any,
     ClassVar,
     Optional,
     TypeAlias,
     TypeVar,
-    Union,
     cast,
     get_args,
 )
@@ -19,7 +17,14 @@ from typing_extensions import dataclass_transform
 
 from fancy_dataclass.mixin import DataclassMixin
 from fancy_dataclass.settings import FieldSettings
-from fancy_dataclass.utils import _get_origin_cached, get_default_field_value, issubclass_safe, safe_dict_update
+from fancy_dataclass.utils import (
+    _UNION_TYPES,
+    _dataclass_field_type_cached,
+    _get_origin_cached,
+    get_default_field_value,
+    issubclass_safe,
+    safe_dict_update,
+)
 
 
 T = TypeVar('T')
@@ -54,15 +59,15 @@ def get_column_type(tp: type) -> type:
 def _get_base_type_for_field_type(field_type: Any) -> type:
     """Unwraps a compound type wrapping a base type."""
     origin = _get_origin_cached(field_type)
-    if origin:  # compound type
-        # TODO: helper to extract optional type
-        if origin in [Annotated, Union]:  # use the type of the first argument
-            # column should be nullable by default if the type is optional
-            tp_args = get_args(field_type)
-            return _get_base_type_for_field_type(tp_args[0])
-        # some other compound type
-        return cast(type, origin)
-    return cast(type, field_type)
+    if not origin:
+        return cast(type, field_type)
+    if origin in _UNION_TYPES:
+        # use the type of the first argument
+        # (column should be nullable by default if the type is optional)
+        tp_args = get_args(field_type)
+        return _get_base_type_for_field_type(tp_args[0])
+    # some other compound type
+    return cast(type, origin)
 
 
 ############
@@ -120,33 +125,39 @@ class SQLDataclass(DataclassMixin):
     __table__: ClassVar[Table]
 
     @classmethod
+    def _get_columns_for_field(cls, fld: Field[Any]) -> dict[str, Column[Any]]:
+        """Given a dataclass field for the class, returns a dict from column names to `sqlalchemy.Column` objects."""
+        settings = cast(SQLDataclassFieldSettings, cls._field_settings(fld.name, base=SQLDataclass))
+        if settings.sql_exclude:  # skip fields whose 'sql_exclude' setting is True
+            return {}
+        column_type = settings.sql_column_type
+        tp = _dataclass_field_type_cached(cls, fld.name)  # type: ignore[arg-type]
+        tp = _get_base_type_for_field_type(tp)
+        if column_type is None:
+            if issubclass_safe(tp, SQLDataclass):  # nested SQLDataclass
+                return cast(type[SQLDataclass], tp).get_columns()
+            column_type = get_column_type(tp)
+        # TODO: setting columns with nullable=False seems to break things for nested SQLDataclasses
+        column_kwargs = {}
+        if (default := get_default_field_value(fld)) is not MISSING:
+            column_kwargs['default'] = default
+        if settings.sql_primary_key:
+            column_kwargs['primary_key'] = True
+        # get additional keyword arguments from 'column' section of metadata, if present
+        column_kwargs.update(settings.sql_column_kwargs or {})
+        foreign_keys = [ForeignKey(key) for key in (settings.sql_foreign_keys or [])]
+        column: Column[Any] = Column(fld.name, column_type, *foreign_keys, **column_kwargs)
+        return {fld.name: column}
+
+    @classmethod
     def get_columns(cls) -> dict[str, Column[Any]]:
-        """Gets a mapping from the class's field names to sqlalchemy `Column` objects.
+        """Gets a mapping from the class's field names to `sqlalchemy.Column` objects.
 
         Returns:
             Dict from column names to `Column` objects"""
         cols = {}
         for fld in fields(cls):  # type: ignore[arg-type]
-            settings = cast(SQLDataclassFieldSettings, cls._field_settings(fld.name, base=SQLDataclass))
-            if settings.sql_exclude:  # skip fields whose 'sql_exclude' setting is True
-                continue
-            column_type = settings.sql_column_type
-            field_type = _get_base_type_for_field_type(fld.type)
-            if (column_type is None) and issubclass_safe(field_type, SQLDataclass):  # nested SQLDataclass
-                cols.update(field_type.get_columns())  # type: ignore[attr-defined]
-            else:
-                if column_type is None:
-                    column_type = get_column_type(field_type)
-                # TODO: setting columns with nullable=False seems to break things for nested SQLDataclasses
-                column_kwargs = {}
-                if (default := get_default_field_value(fld)) is not MISSING:
-                    column_kwargs['default'] = default
-                if settings.sql_primary_key:
-                    column_kwargs['primary_key'] = True
-                # get additional keyword arguments from 'column' section of metadata, if present
-                column_kwargs.update(settings.sql_column_kwargs or {})
-                foreign_keys = [ForeignKey(key) for key in (settings.sql_foreign_keys or [])]
-                cols[fld.name] = Column(fld.name, column_type, *foreign_keys, **column_kwargs)
+            cols.update(cls._get_columns_for_field(fld))
         return cols
 
 

@@ -3,7 +3,7 @@ from dataclasses import dataclass, field, is_dataclass
 from datetime import datetime
 from pathlib import Path
 import pickle
-from typing import Any
+from typing import Annotated, Any
 import warnings
 
 import numpy as np
@@ -11,6 +11,7 @@ import pytest
 from sqlalchemy import JSON, Column, DateTime, Engine, Integer, Numeric, PickleType, String, create_engine, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
+from typing_extensions import Doc
 
 from fancy_dataclass.mixin import DataclassMixin
 from fancy_dataclass.sql import DEFAULT_REGISTRY, SQLDataclass, register
@@ -137,6 +138,16 @@ def test_container(session: Session) -> None:
     ex = Example(3, 4.7, 'abc', datetime.now(), np.ones(5), {'a': 1, 'b': 2}, Obj())
     container = Container(ex)
     _test_sql_convert(container, session)
+
+def test_annotated_type() -> None:
+    @register()
+    class DCAnnotated(SQLDataclass):
+        x: Annotated[int, Doc('x')]
+    cols = DCAnnotated.get_columns()
+    assert list(cols) == ['x']
+    col = cols['x']
+    assert col.name == 'x'
+    assert type(col.type) is Integer
 
 def test_meta_fields(sqlite_engine: Engine, session: Session) -> None:
     """Tests a SQLDataclass with SQL types specified in the field metadata."""
