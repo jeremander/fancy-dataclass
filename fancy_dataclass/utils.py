@@ -277,14 +277,6 @@ def eval_type_str(type_str: str) -> type:
             tp = eval(type_str, globs)
     return cast(type, tp)
 
-def _normalize_type(tp: str | TypeLike) -> TypeLike:
-    """Evaluates a string to a type, if the input is a string, and unwraps the type if it is wrapped in `Annotated`."""
-    if isinstance(tp, str):
-        tp = eval_type_str(tp)
-    if _get_origin_cached(tp) is Annotated:
-        return get_args(tp)[0]
-    return tp
-
 def all_subclasses(cls: type[T]) -> list[type[T]]:
     """Gets all subclasses of a given class, including the class itself.
 

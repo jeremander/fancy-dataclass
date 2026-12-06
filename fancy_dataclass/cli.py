@@ -22,7 +22,7 @@ from fancy_dataclass.settings import FieldSettings, MixinSettings
 from fancy_dataclass.utils import (
     _UNION_TYPES,
     AnyVersion,
-    _normalize_type,
+    _dataclass_field_type_cached,
     camel_case_to_kebab_case,
     check_dataclass,
     get_default_field_value,
@@ -327,7 +327,7 @@ class CLIDataclass(DocDataclass):
             if subcommand is None:
                 # check field type is CLIDataclass or Union thereof
                 subcommand = fld.name
-                tp = cast(type, _normalize_type(fld.type))
+                tp = _dataclass_field_type_cached(cls, fld.name)  # type: ignore[arg-type]
                 if issubclass_safe(tp, CLIDataclass):
                     continue
                 err = TypeError(
@@ -429,8 +429,7 @@ class CLIDataclass(DocDataclass):
         if settings.parse_exclude:  # exclude the argument from the parser
             return
         # determine the type of the parser argument for the field
-        tp: type = settings.type or fld.type  # type: ignore[assignment]
-        tp = cast(type, _normalize_type(tp))
+        tp = cast(type, settings.type or _dataclass_field_type_cached(cls, name))  # type: ignore[arg-type]
         action = settings.action or 'store'
         origin_type = get_origin(tp)
         if origin_type is not None:  # compound type
@@ -651,7 +650,7 @@ class CLIDataclass(DocDataclass):
         d = {}
         for fld in fields(cls):  # type: ignore[arg-type]
             is_nested_field = False
-            tp = cast(type, _normalize_type(fld.type))
+            tp = _dataclass_field_type_cached(cls, fld.name)  # type: ignore[arg-type]
             dest = fld.metadata.get('dest', fld.name)
             is_optional = type_is_optional(tp)
             if is_optional:
@@ -686,7 +685,7 @@ class CLIDataclass(DocDataclass):
         kwargs = {}
         for fld in fields(cls):  # type: ignore[arg-type]
             name = fld.name
-            tp = cast(type, _normalize_type(fld.type))
+            tp = _dataclass_field_type_cached(cls, name)  # type: ignore[arg-type]
             is_subcommand = fld.metadata.get('subcommand', False)
             origin_type = get_origin(tp)
             if origin_type in _UNION_TYPES:

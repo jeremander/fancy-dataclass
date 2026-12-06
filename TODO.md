@@ -5,10 +5,10 @@
 ## v0.13.0
 
 - `SQLDataclass`
-  - Test `table_name`
-  - Update `type_is_optional`, `type_is_union` to unwrap
   - Overhaul to eliminate `register` completely? In favor of doing so in `__init_subclass__` and passing all kwargs there.
     - `sql_table_kwargs`
+  - Make sure `Annotated` types work
+  - Test `table_name`
   - `sql_column_name` for field override?
   - `sql_autoincrement` field setting?
   - Automatic integer auto-increment primary key column via class settings
