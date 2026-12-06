@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import ClassVar, Optional
 
 import pytest
+import sqlalchemy.orm
 
 from fancy_dataclass import (
     CLIDataclass,
@@ -12,6 +13,7 @@ from fancy_dataclass import (
     DictDataclass,
     JSONBaseDataclass,
     JSONDataclass,
+    SQLDataclass,
     SubprocessDataclass,
     TOMLDataclass,
 )
@@ -332,3 +334,16 @@ def test_json_subprocess_dataclass() -> None:
         pass
     assert DC5._dict_dataclass_settings().store_type == 'off'
     assert DC5._subprocess_dataclass_settings().subproc_exec_name == 'prog'
+
+def test_json_sql_dataclass() -> None:
+    """Tests subclassing both JSONDataclass and SQLDataclass."""
+    registry = sqlalchemy.orm.registry()
+    assert len(registry.metadata.tables) == 0
+    @dataclass
+    class DC1(JSONDataclass, SQLDataclass, sql_registry=registry):
+        pass
+    assert list(registry.metadata.tables) == ['DC1']
+    @dataclass
+    class DC2(SQLDataclass, JSONDataclass, sql_registry=registry):
+        pass
+    assert list(registry.metadata.tables) == ['DC1', 'DC2']

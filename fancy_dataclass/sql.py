@@ -122,18 +122,18 @@ class SQLDataclassFieldSettings(FieldSettings):
     - `sql_column_type`: a
     [`sqlalchemy.Column`]((https://docs.sqlalchemy.org/en/20/core/metadata.html#sqlalchemy.schema.Column) type to use
     for this field
+    - `sql_primary_key`: if `True`, make this column a primary key
     - `sql_column_kwargs`: dict of keyword arguments passed to the `sqlalchemy.Column` constructor
     - `sql_exclude`: if `True`, exclude this field as a table column (default `False`)
-    - `sql_primary_key`: if `True`, make this column a primary key
     - `sql_foreign_keys`: list of foreign keys associated with this field, each a string of the form
     `[TABLE_NAME].[COLUMN_NAME]`
     """
 
     sql_column_name: Optional[str] = None
     sql_column_type: Optional[type] = None
+    sql_primary_key: bool = False
     sql_column_kwargs: Optional[dict[str, Any]] = None
     sql_exclude: bool = False
-    sql_primary_key: bool = False
     sql_foreign_keys: Optional[tuple[str, ...] | list[str]] = None
 
     def __post_init__(self) -> None:
@@ -195,7 +195,7 @@ class SQLDataclass(DataclassMixin):
             if '_id' in cols:
                 raise ValueError(f'no primary key found for {cls.__name__!r}')
             # add an auto-incrementing primary key with '_id' column
-            cols = {'_id': Column('_id', Integer, primary_key=True, autoincrement=True), **cols}
+            cols = {'_id': Column('_id', Integer, primary_key=True), **cols}
         table_name = cls.__name__ if (settings.sql_table_name is None) else settings.sql_table_name
         table_kwargs = {} if (settings.sql_table_kwargs is None) else settings.sql_table_kwargs
         cls.__table__ = Table(table_name, settings.sql_registry.metadata, *cols.values(), **table_kwargs)
