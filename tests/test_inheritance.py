@@ -12,7 +12,6 @@ from fancy_dataclass import (
     DictDataclass,
     JSONBaseDataclass,
     JSONDataclass,
-    SQLDataclass,
     SubprocessDataclass,
     TOMLDataclass,
 )
@@ -24,7 +23,7 @@ from fancy_dataclass.settings import MixinSettings
 from .test_cli import DC1
 
 
-DEFAULT_MIXINS = [JSONDataclass, CLIDataclass, ConfigDataclass, SQLDataclass, TOMLDataclass]
+DEFAULT_MIXINS = [JSONDataclass, CLIDataclass, ConfigDataclass, SubprocessDataclass, TOMLDataclass]
 
 TEST_DIR = Path(__file__).parent
 PKG_DIR = TEST_DIR.parent

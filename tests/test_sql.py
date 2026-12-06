@@ -1,5 +1,5 @@
 from collections.abc import Iterator
-from dataclasses import dataclass, field, is_dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 import pickle
@@ -13,8 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 from typing_extensions import Doc
 
-from fancy_dataclass.mixin import DataclassMixin
-from fancy_dataclass.sql import DEFAULT_REGISTRY, SQLDataclass, register
+from fancy_dataclass.sql import DEFAULT_REGISTRY, SQLDataclass
 
 
 @dataclass
@@ -31,26 +30,29 @@ class _Example(SQLDataclass):
     f: dict[str, int]
     g: Obj
 
-@register()
+@dataclass
 class Example(_Example):
     ...
 
-@register(extra_columns={'h': Column('h', Integer, primary_key=True), 'i': Column('i', String())})
-class ExampleWithExtra(_Example):
+@dataclass
+class ExampleWithExtra(
+    _Example,
+    sql_extra_columns={'h': Column('h', Integer, primary_key=True), 'i': Column('i', String())},
+):
     ...
 
-@register()
+@dataclass
 class ExampleExclude(SQLDataclass):
     x: int
     y: int = field(metadata={'sql_exclude': True})
 
-@register()
+@dataclass
 class MetaFields(SQLDataclass):
     a: int = field(metadata={'sql_column_type': Integer})
     b: str = field(metadata={'sql_column_type': String})
     c: dict[str, Any] = field(metadata={'sql_column_type': JSON})
 
-@register()  # NOTE: register wraps the class into a dataclass
+@dataclass
 class Container(SQLDataclass):
     example: Example
     tag: str = 'tag'
@@ -123,7 +125,7 @@ def test_example(sqlite_engine: Engine, session: Session) -> None:
             _ = next(iter(conn.execute(text('SELECT * FROM ExampleWithExtra'))))
 
 def test_example_with_extra(sqlite_engine: Engine, session: Session) -> None:
-    """Tests a SQLDataclass with extra columns defined in the `register` decorator."""
+    """Tests a SQLDataclass with extra columns defined in the class settings."""
     ex = ExampleWithExtra(3, 4.7, 'abc', datetime.now(), np.ones(5), {'a': 1, 'b': 2}, Obj())
     _test_sql_convert(ex, session)
     with sqlite_engine.connect() as conn:
@@ -140,7 +142,7 @@ def test_container(session: Session) -> None:
     _test_sql_convert(container, session)
 
 def test_annotated_type() -> None:
-    @register()
+    @dataclass
     class DCAnnotated(SQLDataclass):
         x: Annotated[int, Doc('x')]
     cols = DCAnnotated.get_columns()
@@ -177,50 +179,12 @@ def test_sql_exclude(sqlite_engine: Engine, session: Session) -> None:
     assert result.x == 1
     assert not hasattr(result, 'y')
 
-def test_register_invalid_type() -> None:
-    """Tests that a TypeError is raised when attempting to decorate a non-SQLDataclass with register."""
-    class A:
-        ...
-    @dataclass
-    class B:
-        ...
-    @dataclass
-    class C(DataclassMixin):
-        ...
-    for cls in [A, B, C]:
-        with pytest.raises(TypeError, match=f'{cls.__name__} is not a SQLDataclass'):
-            _ = register()(cls)  # type: ignore[arg-type]
-
-def test_dataclass_params() -> None:
-    """Tests the dataclass parameters when using register with different orderings of decorators."""
-    def _check_class(cls: type[SQLDataclass], **kwargs: Any) -> None:
-        assert is_dataclass(cls)
-        params = cls.__dataclass_params__  # pyrefly: ignore[missing-attribute]
-        for (key, val) in kwargs.items():
-            assert getattr(params, key) == val
-    @register()
-    class DCNoDeco(SQLDataclass):
-        ...
-    @register()
-    @dataclass(kw_only=True, frozen=True)
-    class DCDecoInner(SQLDataclass):
-        ...
-    @dataclass(kw_only=True, frozen=True)
-    @register()
-    class DCDecoOuter(SQLDataclass):
-        ...
-    _check_class(DCNoDeco, frozen=False, kw_only=False)
-    _check_class(DCDecoInner, frozen=True, kw_only=True)
-    _check_class(DCDecoOuter, frozen=True, kw_only=True)
-
 def test_double_register() -> None:
     """Tests registering two classes with the same name."""
-    @register()
+    @dataclass
     class DC(SQLDataclass):
         ...
     with pytest.raises(SQLAlchemyError, match="Table 'DC' is already defined"):
-        @register()
+        @dataclass
         class DC(SQLDataclass):
             ...
-    with pytest.raises(SQLAlchemyError, match="Table 'DC' is already defined"):
-        register()(DC)

@@ -87,11 +87,11 @@ def _update_settings_kwargs(
         raise TypeError(f'{cls.__name__}.__settings__ should be an instance of {settings_type.__name__}')
     if not dataclasses.is_dataclass(settings):
         raise TypeError(f'{cls.__name__}.__settings__ should be a dataclass')
-    d = dataclasses.asdict(settings)  # pyrefly: ignore[bad-argument-type]
-    for name in d:
+    for fld in dataclasses.fields(settings):
+        name = fld.name
         if name in settings_kwargs:
             raise TypeError(f'redundant specification of field {name!r} for {cls.__name__}')
-    settings_kwargs.update(d)
+        settings_kwargs[name] = getattr(settings, name)
 
 def _make_settings_map(
     pairs: Iterable[tuple[type, type[MixinSettings]]],

@@ -6,14 +6,15 @@
 
 - `SQLDataclass`
   - Overhaul to eliminate `register` completely? In favor of doing so in `__init_subclass__` and passing all kwargs there.
+    - Simpler way to create all tables
     - `sql_table_kwargs`
-  - Make sure `Annotated` types work
   - Test `table_name`
   - `sql_column_name` for field override?
   - `sql_autoincrement` field setting?
   - Automatic integer auto-increment primary key column via class settings
     - Already adds this, but make a flag to toggle it off
   - Support relationships
+  - Full test coverage
 - Documentation
   - SQL
     - Primary key (default `_id`)

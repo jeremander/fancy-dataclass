@@ -1,5 +1,4 @@
-from collections.abc import Callable
-from dataclasses import MISSING, Field, dataclass, fields, is_dataclass
+from dataclasses import MISSING, Field, dataclass, fields
 from datetime import datetime
 from typing import (
     Any,
@@ -13,10 +12,10 @@ from typing import (
 
 from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, LargeBinary, Numeric, PickleType, String, Table
 import sqlalchemy.orm
-from typing_extensions import dataclass_transform
+from typing_extensions import override
 
 from fancy_dataclass.mixin import DataclassMixin
-from fancy_dataclass.settings import FieldSettings
+from fancy_dataclass.settings import FieldSettings, MixinSettings
 from fancy_dataclass.utils import (
     _UNION_TYPES,
     _dataclass_field_type_cached,
@@ -75,6 +74,24 @@ def _get_base_type_for_field_type(field_type: Any) -> type:
 ############
 
 @dataclass(frozen=True, kw_only=True)
+class SQLDataclassSettings(MixinSettings):
+    """Class-level settings for [`SQLDataclass`][fancy_dataclass.sql.SQLDataclass].
+
+    Subclasses of `SQLDataclass` may set the following options as keyword arguments during inheritance:
+
+    - `sql_registry`: a
+    [`sqlalchemy.orm.registry`](https://docs.sqlalchemy.org/en/21/orm/mapping_api.html#sqlalchemy.orm.registry) instance
+    for mapping the class to a SQL table
+    - `sql_table_name`: name of the `sqlalchemy` table (defaults to the class name)
+    - `sql_extra_columns`: additional columns (beyond the dataclass fields) to be stored in the table
+    """
+
+    sql_registry: Registry = DEFAULT_REGISTRY
+    sql_table_name: Optional[str] = None
+    sql_extra_columns: Optional[dict[str, Column[Any]]] = None
+
+
+@dataclass(frozen=True, kw_only=True)
 class SQLDataclassFieldSettings(FieldSettings):
     """Settings for [`SQLDataclass`][fancy_dataclass.sql.SQLDataclass] fields.
 
@@ -87,7 +104,7 @@ class SQLDataclassFieldSettings(FieldSettings):
     - `sql_exclude`: if `True`, exclude this field as a table column (default `False`)
     - `sql_primary_key`: if `True`, make this column a primary key
     - `sql_foreign_keys`: list of foreign keys associated with this field, each a string of the form
-    `[TABLE_NAME].[COLUMN_NAME]`.
+    `[TABLE_NAME].[COLUMN_NAME]`
     """
 
     sql_column_type: Optional[type] = None
@@ -121,13 +138,45 @@ class SQLDataclass(DataclassMixin):
 
     Some types are invalid for SQL columns; if such a type occurs, a `TypeError` will be raised."""
 
+    __settings_type__: ClassVar[Optional[type[MixinSettings]]] = SQLDataclassSettings
+    __settings__: ClassVar[Optional[MixinSettings]] = SQLDataclassSettings()
     __field_settings_type__ = SQLDataclassFieldSettings
     __table__: ClassVar[Table]
 
     @classmethod
+    def _sql_dataclass_settings(cls) -> SQLDataclassSettings:
+        return cast(SQLDataclassSettings, cls._class_settings(base=SQLDataclass))
+
+    @classmethod
+    def _sql_dataclass_field_settings(cls, name: str) -> SQLDataclassFieldSettings:
+        return cast(SQLDataclassFieldSettings, cls._field_settings(name, base=SQLDataclass))
+
+    @classmethod
+    @override
+    def __post_dataclass_wrap__(cls) -> None:
+        super().__post_dataclass_wrap__()
+        settings = cls._sql_dataclass_settings()
+        cols: dict[str, Column[Any]] = {}
+        safe_dict_update(cols, cls.get_columns())  # pyrefly: ignore[missing-attribute]
+        if settings.sql_extra_columns:
+            safe_dict_update(cols, settings.sql_extra_columns)
+        primary_keys = {name for (name, col) in cols.items() if col.primary_key}
+        if primary_keys:
+            # re-sort columns to ensure primary keys come first
+            cols = dict(sorted(cols.items(), key=lambda pair: pair[0] not in primary_keys))
+        else:
+            if '_id' in cols:
+                raise ValueError(f'no primary key found for {cls.__name__!r}')
+            # add an auto-incrementing primary key with '_id' column
+            cols = {'_id': Column('_id', Integer, primary_key=True, autoincrement=True), **cols}
+        table_name = cls.__name__ if (settings.sql_table_name is None) else settings.sql_table_name
+        cls.__table__ = Table(table_name, settings.sql_registry.metadata, *cols.values())
+        settings.sql_registry.map_imperatively(cls, cls.__table__)
+
+    @classmethod
     def _get_columns_for_field(cls, fld: Field[Any]) -> dict[str, Column[Any]]:
         """Given a dataclass field for the class, returns a dict from column names to `sqlalchemy.Column` objects."""
-        settings = cast(SQLDataclassFieldSettings, cls._field_settings(fld.name, base=SQLDataclass))
+        settings = cls._sql_dataclass_field_settings(fld.name)
         if settings.sql_exclude:  # skip fields whose 'sql_exclude' setting is True
             return {}
         column_type = settings.sql_column_type
@@ -159,50 +208,3 @@ class SQLDataclass(DataclassMixin):
         for fld in fields(cls):  # type: ignore[arg-type]
             cols.update(cls._get_columns_for_field(fld))
         return cols
-
-
-@dataclass_transform()
-def register(
-    registry: Registry = DEFAULT_REGISTRY,
-    *,
-    table_name: Optional[str] = None,
-    extra_columns: Optional[dict[str, Column[Any]]] = None,
-) -> Callable[[type[SQLDataclass]], type[SQLDataclass]]:
-    """Decorator that registers a sqlalchemy table for a [`SQLDataclass`][fancy_dataclass.sql.SQLDataclass].
-
-    NOTE: this can be used without first wrapping the class in a `dataclass` decorator. If so, the default parameters
-    to `dataclass` will be used.
-
-    Args:
-        registry: `sqlalchemy` registry for mapping the class to a SQL table
-        table_name: name of the `sqlalchemy` table (defaults to the class name)
-        extra_columns: Additional columns (beyond the dataclass fields) to be stored in the table
-
-    Returns:
-        A decorator mapping a `SQLDataclass` type to a registered sqlalchemy table"""
-    def _orm_table(cls: type[SQLDataclass]) -> type[SQLDataclass]:
-        nonlocal table_name
-        if not issubclass(cls, SQLDataclass):
-            raise TypeError(f'{cls.__name__} is not a SQLDataclass')
-        if not is_dataclass(cls):
-            cls = dataclass(cls)
-        cols: dict[str, Column[Any]] = {}
-        safe_dict_update(cols, cls.get_columns())  # pyrefly: ignore[missing-attribute]
-        if extra_columns:
-            safe_dict_update(cols, extra_columns)
-        primary_keys = [name for (name, col) in cols.items() if col.primary_key]
-        if primary_keys:  # ensure primary keys come first
-            new_cols = {}
-            for key in primary_keys:
-                new_cols[key] = cols.pop(key)
-            new_cols.update(cols)
-            cols = new_cols
-        else:
-            if '_id' in cols:
-                raise ValueError(f'no primary key found for {cls.__name__!r}')
-            # add an auto-incrementing primary key with '_id' column
-            cols = {'_id': Column('_id', Integer, primary_key=True, autoincrement=True), **cols}
-        table_name = cls.__name__ if (table_name is None) else table_name
-        cls.__table__ = Table(table_name, registry.metadata, *cols.values())
-        return registry.mapped(cls)
-    return _orm_table
