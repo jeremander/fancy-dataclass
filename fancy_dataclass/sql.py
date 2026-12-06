@@ -118,6 +118,7 @@ class SQLDataclassFieldSettings(FieldSettings):
 
     Each field may define a `metadata` dict containing any of the following entries:
 
+    - `sql_column_name`: name of the database column (default is the field name, must be unique from all other columns)
     - `sql_column_type`: a
     [`sqlalchemy.Column`]((https://docs.sqlalchemy.org/en/20/core/metadata.html#sqlalchemy.schema.Column) type to use
     for this field
@@ -128,6 +129,7 @@ class SQLDataclassFieldSettings(FieldSettings):
     `[TABLE_NAME].[COLUMN_NAME]`
     """
 
+    sql_column_name: Optional[str] = None
     sql_column_type: Optional[type] = None
     sql_column_kwargs: Optional[dict[str, Any]] = None
     sql_exclude: bool = False
@@ -207,6 +209,7 @@ class SQLDataclass(DataclassMixin):
         settings = cls._sql_dataclass_field_settings(fld.name)
         if settings.sql_exclude:  # skip fields whose 'sql_exclude' setting is True
             return {}
+        column_name = fld.name if (settings.sql_column_name is None) else settings.sql_column_name
         column_type = settings.sql_column_type
         tp = _dataclass_field_type_cached(cls, fld.name)  # type: ignore[arg-type]
         tp = _get_base_type_for_field_type(tp)
@@ -223,8 +226,8 @@ class SQLDataclass(DataclassMixin):
         # get additional keyword arguments from 'column' section of metadata, if present
         column_kwargs.update(settings.sql_column_kwargs or {})
         foreign_keys = [ForeignKey(key) for key in (settings.sql_foreign_keys or [])]
-        column: Column[Any] = Column(fld.name, column_type, *foreign_keys, **column_kwargs)
-        return {fld.name: column}
+        column: Column[Any] = Column(column_name, column_type, *foreign_keys, **column_kwargs)
+        return {column_name: column}
 
     @classmethod
     def get_columns(cls) -> dict[str, Column[Any]]:
@@ -232,9 +235,13 @@ class SQLDataclass(DataclassMixin):
 
         Returns:
             Dict from column names to `Column` objects"""
-        cols = {}
+        cols: dict[str, Column[Any]] = {}
         for fld in fields(cls):  # type: ignore[arg-type]
-            cols.update(cls._get_columns_for_field(fld))
+            for (key, val) in cls._get_columns_for_field(fld).items():
+                # prevent duplicate column names
+                if key in cols:
+                    raise ValueError(f'duplicate column name {key!r}')
+                cols[key] = val
         return cols
 
     @classmethod

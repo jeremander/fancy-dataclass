@@ -5,8 +5,6 @@
 ## v0.13.0
 
 - `SQLDataclass`
-  - Test `sql_table_name`
-  - `sql_column_name` for field override?
   - `sql_autoincrement` field setting?
   - Automatic integer auto-increment primary key column via class settings
     - Already adds this, but make a flag to toggle it off

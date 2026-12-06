@@ -69,6 +69,15 @@ class Container(SQLDataclass):
     example: Example
     tag: str = 'tag'
 
+# top-level SQLDataclass subclasses
+_GLOBAL_SQL_TABLE_NAMES = {cls.__table__.name for cls in [  # type: ignore[attr-defined]
+    _Example,
+    Example,
+    ExampleWithExtra,
+    ExampleExclude,
+    MetaFields,
+    Container,
+]}
 
 @pytest.fixture
 def sqlite_engine(tmpdir: Path) -> Iterator[Engine]:
@@ -76,6 +85,17 @@ def sqlite_engine(tmpdir: Path) -> Iterator[Engine]:
     engine = create_engine(path)
     yield engine
     engine.dispose()  # explicitly close pooled connections
+
+@pytest.fixture(autouse=True)
+def clear_registry() -> Iterator[None]:
+    """After each test, clears the registry of all SQLDataclass subclasses except for the top-level global ones.
+    This prevents duplicate table names defined in different tests from interfering with each other."""
+    try:
+        yield
+    finally:
+        for (name, table) in dict(DEFAULT_REGISTRY.metadata.tables).items():
+            if name not in _GLOBAL_SQL_TABLE_NAMES:
+                DEFAULT_REGISTRY.metadata.remove(table)
 
 @pytest.fixture
 def session(sqlite_engine: Engine) -> Iterator[Session]:
@@ -117,7 +137,8 @@ def test_schema(cls: type, columns: list[tuple[str, type]]) -> None:
         assert name1 == name2
         assert isinstance(tp1, tp2)
 
-def _test_sql_convert(obj: Any, session: Session) -> None:
+def _test_sql_round_trip(obj: Any, session: Session) -> None:
+    """Tests adding a SQLDataclass object as a row to the database, then loading it back."""
     session.add(obj)
     session.commit()
     with warnings.catch_warnings():
@@ -130,7 +151,7 @@ def _test_sql_convert(obj: Any, session: Session) -> None:
 def test_example(sqlite_engine: Engine, session: Session) -> None:
     """Tests a SQLDataclass with various fields."""
     ex = Example(3, 4.7, 'abc', datetime.now(), np.ones(5), {'a': 1, 'b': 2}, Obj())
-    _test_sql_convert(ex, session)
+    _test_sql_round_trip(ex, session)
     with sqlite_engine.connect() as conn:
         tup = next(iter(conn.execute(text('SELECT * FROM Example'))))
         assert len(tup) == 8
@@ -144,7 +165,7 @@ def test_example(sqlite_engine: Engine, session: Session) -> None:
 def test_example_with_extra(sqlite_engine: Engine, session: Session) -> None:
     """Tests a SQLDataclass with extra columns defined in the class settings."""
     ex = ExampleWithExtra(3, 4.7, 'abc', datetime.now(), np.ones(5), {'a': 1, 'b': 2}, Obj())
-    _test_sql_convert(ex, session)
+    _test_sql_round_trip(ex, session)
     with sqlite_engine.connect() as conn:
         tup = next(iter(conn.execute(text('SELECT * FROM ExampleWithExtra'))))
         assert len(tup) == 9
@@ -156,7 +177,7 @@ def test_container(session: Session) -> None:
     """Tests a container SQLDataclass which wraps another."""
     ex = Example(3, 4.7, 'abc', datetime.now(), np.ones(5), {'a': 1, 'b': 2}, Obj())
     container = Container(ex)
-    _test_sql_convert(container, session)
+    _test_sql_round_trip(container, session)
 
 def test_annotated_type() -> None:
     @dataclass
@@ -168,34 +189,6 @@ def test_annotated_type() -> None:
     assert col.name == 'x'
     assert type(col.type) is Integer
 
-def test_meta_fields(sqlite_engine: Engine, session: Session) -> None:
-    """Tests a SQLDataclass with SQL types specified in the field metadata."""
-    obj = MetaFields(1, 'a', {'key': [0, 'val', {}]})
-    _test_sql_convert(obj, session)
-    with sqlite_engine.connect() as conn:
-        rows = list(conn.execute(text('SELECT * FROM MetaFields')))
-    assert rows == [(1, 1, 'a', '{"key": [0, "val", {}]}')]
-    objs = session.execute(select(MetaFields)).scalars().all()
-    assert objs == [obj]
-
-def test_sql_exclude(sqlite_engine: Engine, session: Session) -> None:
-    """Tests setting sql_exclude flag to True."""
-    cols = ExampleExclude.get_columns()
-    assert list(cols) == ['x']
-    for y in range(5):
-        obj = ExampleExclude(1, y)
-        session.add(obj)
-    session.commit()
-    # _test_sql_convert(obj, session)
-    with sqlite_engine.connect() as conn:
-        rows = list(conn.execute(text('SELECT * FROM ExampleExclude')))
-    assert rows == [(i + 1, 1) for i in range(5)]
-    results = session.query(type(obj)).all()
-    assert len(results) == 5
-    result = results[0]
-    assert result.x == 1
-    assert not hasattr(result, 'y')
-
 def test_duplicate_class_name() -> None:
     """Tests that creating two SQLDataclass subclasses with the same name results in an error."""
     @dataclass
@@ -206,6 +199,20 @@ def test_duplicate_class_name() -> None:
         class DCDuplicate(SQLDataclass):
             ...
 
+def test_sql_table_name(sqlite_engine: Engine) -> None:
+    """Tests the sql_table_name class setting."""
+    table_name = 'custom-table-name'
+    @dataclass
+    class DCTableName(SQLDataclass, sql_table_name=table_name):
+        ...
+    table = DCTableName.__table__
+    assert table.name == table_name
+    assert not table_exists(sqlite_engine, table_name)
+    assert not table_exists(sqlite_engine, 'DCTableName')
+    DCTableName.create_table(sqlite_engine)
+    assert table_exists(sqlite_engine, table_name)
+    assert not table_exists(sqlite_engine, 'DCTableName')
+
 def test_sql_table_kwargs() -> None:
     """Tests the sql_table_kwargs class setting."""
     comment = 'abc'
@@ -214,8 +221,61 @@ def test_sql_table_kwargs() -> None:
     class DCTableKwargs(SQLDataclass, sql_table_kwargs={'info': info, 'comment': comment}):
         ...
     table = DCTableKwargs.__table__
+    assert table.name == 'DCTableKwargs'
     assert table.info == info
     assert table.comment == comment
+
+def test_sql_column_name(sqlite_engine: Engine, session: Session) -> None:
+    """Tests the sql_column_type field setting."""
+    # test valid column renaming
+    @dataclass
+    class DCCustomColName(SQLDataclass):
+        x: int = field(metadata={'sql_column_name': 'y'})
+    table = DCCustomColName.__table__
+    assert [column.name for column in table.columns] == ['_id', 'y']
+    assert list(DCCustomColName.get_columns()) == ['y']
+    obj = DCCustomColName(x=1)
+    DCCustomColName.create_table(sqlite_engine)
+    _test_sql_round_trip(obj, session)
+    # test name conflicts
+    with pytest.raises(ValueError, match="duplicate column name 'val'"):
+        @dataclass
+        class DCConflictingCol1(SQLDataclass):
+            val1: int = field(metadata={'sql_column_name': 'val'})
+            val2: int = field(metadata={'sql_column_name': 'val'})
+    with pytest.raises(ValueError, match="duplicate column name 'val'"):
+        @dataclass
+        class DCConflictingCol2(SQLDataclass):
+            val: int
+            val2: int = field(metadata={'sql_column_name': 'val'})
+
+def test_sql_column_type(sqlite_engine: Engine, session: Session) -> None:
+    """Tests the sql_column_type field setting."""
+    obj = MetaFields(1, 'a', {'key': [0, 'val', {}]})
+    _test_sql_round_trip(obj, session)
+    with sqlite_engine.connect() as conn:
+        rows = list(conn.execute(text('SELECT * FROM MetaFields')))
+    assert rows == [(1, 1, 'a', '{"key": [0, "val", {}]}')]
+    objs = session.execute(select(MetaFields)).scalars().all()
+    assert objs == [obj]
+
+def test_sql_exclude(sqlite_engine: Engine, session: Session) -> None:
+    """Tests setting sql_exclude field setting to True."""
+    cols = ExampleExclude.get_columns()
+    assert list(cols) == ['x']
+    for y in range(5):
+        obj = ExampleExclude(1, y)
+        session.add(obj)
+    session.commit()
+    # _test_sql_round_trip(obj, session)
+    with sqlite_engine.connect() as conn:
+        rows = list(conn.execute(text('SELECT * FROM ExampleExclude')))
+    assert rows == [(i + 1, 1) for i in range(5)]
+    results = session.query(type(obj)).all()
+    assert len(results) == 5
+    result = results[0]
+    assert result.x == 1
+    assert not hasattr(result, 'y')
 
 @pytest.mark.parametrize('check', [False, True])
 def test_create_table(sqlite_engine: Engine, check: bool) -> None:
