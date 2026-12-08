@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import MISSING, Field, dataclass, fields
 from datetime import datetime
 from typing import (
@@ -43,6 +43,7 @@ from fancy_dataclass.utils import (
 T = TypeVar('T')
 Registry: TypeAlias = sqlalchemy.orm.decl_api.registry
 Bind: TypeAlias = Engine | Connection
+TableArgs: TypeAlias = dict[str, Any] | tuple[Any, ...]
 
 # default sqlalchemy registry
 DEFAULT_REGISTRY = sqlalchemy.orm.registry()
@@ -87,6 +88,40 @@ def _get_base_type_for_field_type(field_type: Any) -> type:
     # some other compound type
     return cast(type, origin)
 
+def _get_table_args_and_kwargs(table_args: Optional[TableArgs]) -> tuple[tuple[Any, ...], dict[str, Any]]:
+    """Given TableArgs of a flexible type, returns a pair (positional args, keyword args)."""
+    if not table_args:
+        return ((), {})
+    if isinstance(table_args, Mapping):
+        return ((), dict(table_args))
+    # otherwise, a tuple
+    if isinstance(table_args[-1], Mapping):
+        return (tuple(table_args[:-1]), dict(table_args[-1]))
+    return (tuple(table_args), {})
+
+def _ensure_primary_key_cols_are_first(
+    cols: dict[str, Column[Any]],
+    cls_name: str,
+    auto_key: Optional[str],
+) -> dict[str, Column[Any]]:
+    """Given a mapping from names to columns, returns a new one where the primary keys come first.
+    If no primary key is present and auto_key is not `None`, puts a new primary key column with that name as the first
+    column."""
+    primary_keys = {name for (name, col) in cols.items() if col.primary_key}
+    if primary_keys:
+        # re-sort columns to ensure primary keys come first
+        return dict(sorted(cols.items(), key=lambda pair: pair[0] not in primary_keys))
+    err = f'no primary key found for {cls_name!r}'
+    if auto_key is None:
+        raise ValueError(err)
+    if auto_key in cols:
+        raise ValueError(
+            f'{err}, and could not generate automatic primary key column with name {auto_key!r} since this '
+            'column already exists'
+        )
+    # add an auto-incrementing primary key
+    return {auto_key: Column(auto_key, Integer, primary_key=True), **cols}
+
 
 ############
 # SETTINGS #
@@ -98,20 +133,23 @@ class SQLDataclassSettings(MixinSettings):
 
     Subclasses of `SQLDataclass` may set the following options as keyword arguments during inheritance:
 
+    - `sql_table_name`: name of the `sqlalchemy` table (defaults to the class name)
+    - `sql_extra_columns`: additional columns (beyond the dataclass fields) to be stored in the table
+    - `sql_table_args`: keyword arguments to be passed to the `sqlalchemy.Table` constructor for the class's table,
+    can be: 1) dict of keyword args, or 2) tuple of positional args whose last entry can be a dict of keyword args,
+    see [Declarative Table Configuration](https://docs.sqlalchemy.org/en/21/orm/declarative_tables.html#declarative-table-configuration)
+    - `sql_auto_primary_key`: if no primary key field is specified, automatically creates one if this is set to a string
     - `sql_registry`: a
     [`sqlalchemy.orm.registry`](https://docs.sqlalchemy.org/en/21/orm/mapping_api.html#sqlalchemy.orm.registry) instance
     for mapping the class to a SQL table
-    - `sql_table_name`: name of the `sqlalchemy` table (defaults to the class name)
-    - `sql_extra_columns`: additional columns (beyond the dataclass fields) to be stored in the table
-    - `sql_table_kwargs`: keyword arguments to be passed to the `sqlalchemy.Table` constructor for the class's table
-    - `sql_auto_primary_key`: if no primary key field is specified, automatically creates one if this is set to a string
+        - If `None`, does not set up a mapping (useful for base classes)
     """
 
-    sql_registry: Registry = DEFAULT_REGISTRY
     sql_table_name: Optional[str] = None
     sql_extra_columns: Optional[dict[str, Column[Any]]] = None
-    sql_table_kwargs: Optional[dict[str, Any]] = None
+    sql_table_args: Optional[dict[str, Any] | tuple[Any, ...]] = None
     sql_auto_primary_key: Optional[str] = '_id'
+    sql_registry: Optional[Registry] = DEFAULT_REGISTRY
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -140,7 +178,7 @@ class SQLDataclassFieldSettings(FieldSettings):
 
     def __post_init__(self) -> None:
         if isinstance(self.sql_foreign_keys, str):
-            # generously convert string to singleton list
+            # generously convert string to singleton tuple
             object.__setattr__(self, 'sql_foreign_keys', (self.sql_foreign_keys,))
         super().__post_init__()
 
@@ -168,9 +206,9 @@ class SQLDataclass(DataclassMixin):
     __field_settings_type__ = SQLDataclassFieldSettings
 
     # sqlalchemy.Table object backing this class
-    __table__: ClassVar[Table]
+    __table__: ClassVar[Optional[Table]]
     # sqlalchemy.orm.registry object used to map the class to a SQL table
-    sql_registry: ClassVar[Registry]
+    sql_registry: ClassVar[Optional[Registry]]
 
     @classmethod
     def _sql_dataclass_settings(cls) -> SQLDataclassSettings:
@@ -187,32 +225,27 @@ class SQLDataclass(DataclassMixin):
         if cls.__dataclass_params__.frozen:  # type: ignore[attr-defined]
             raise TypeError('cannot make dataclass with frozen=True when inheriting from SQLDataclass')
         settings = cls._sql_dataclass_settings()
+        # store the registry object as a class attribute
+        cls.sql_registry = settings.sql_registry
+        if settings.sql_registry is None:
+            # do not set up a table mapping
+            cls.__table__ = None
+            return
         cols: dict[str, Column[Any]] = {}
         safe_dict_update(cols, cls.get_columns())  # pyrefly: ignore[missing-attribute]
         if settings.sql_extra_columns:
             safe_dict_update(cols, settings.sql_extra_columns)
-        primary_keys = {name for (name, col) in cols.items() if col.primary_key}
-        if primary_keys:
-            # re-sort columns to ensure primary keys come first
-            cols = dict(sorted(cols.items(), key=lambda pair: pair[0] not in primary_keys))
-        else:
-            auto_key = settings.sql_auto_primary_key
-            err = f'no primary key found for {cls.__name__!r}'
-            if auto_key is None:
-                raise ValueError(err)
-            if auto_key in cols:
-                raise ValueError(
-                    f'{err}, and could not generate automatic primary key column with name {auto_key!r} since this '
-                    'column already exists'
-                )
-            # add an auto-incrementing primary key
-            cols = {auto_key: Column(auto_key, Integer, primary_key=True), **cols}
+        cols = _ensure_primary_key_cols_are_first(cols, cls.__name__, settings.sql_auto_primary_key)
         table_name = cls.__name__ if (settings.sql_table_name is None) else settings.sql_table_name
-        table_kwargs = {} if (settings.sql_table_kwargs is None) else settings.sql_table_kwargs
-        cls.__table__ = Table(table_name, settings.sql_registry.metadata, *cols.values(), **table_kwargs)
+        (table_args, table_kwargs) = _get_table_args_and_kwargs(settings.sql_table_args)
+        cls.__table__ = Table(
+            table_name,
+            settings.sql_registry.metadata,
+            *cols.values(),
+            *table_args,
+            **table_kwargs,
+        )
         settings.sql_registry.map_imperatively(cls, cls.__table__)
-        # store the registry object as a class attribute
-        cls.sql_registry = settings.sql_registry
 
     @classmethod
     def _get_columns_for_field(cls, fld: Field[Any]) -> dict[str, Column[Any]]:
@@ -261,7 +294,12 @@ class SQLDataclass(DataclassMixin):
 
         Args:
             bind: `sqlalchemy.Engine` or `sqlalchemy.Connection` establishing the SQL connection
-            check: if the table already exists, do nothing if `True` and error if `False`"""
+            check: if the table already exists, do nothing if `True` and error if `False`
+
+        Raises:
+            ValueError: if no table is registered on the class"""
+        if cls.__table__ is None:
+            raise ValueError(f'no table has been mapped for {cls.__name__}')
         cls.__table__.create(bind, checkfirst=check)
 
     @classmethod
@@ -270,7 +308,12 @@ class SQLDataclass(DataclassMixin):
 
         Args:
             bind: `sqlalchemy.Engine` or `sqlalchemy.Connection` establishing the SQL connection
-            check: if the table does not exist, do nothing if `True` and error if `False`"""
+            check: if the table does not exist, do nothing if `True` and error if `False`
+
+        Raises:
+            ValueError: if no table is registered on the class"""
+        if cls.__table__ is None:
+            raise ValueError(f'no table has been mapped for {cls.__name__}')
         cls.__table__.drop(bind, checkfirst=check)
 
 
@@ -286,10 +329,12 @@ def _get_tables_for_registry(
     of `Table` objects."""
     if tables is None:
         return None
-    table_list = []
+    table_list: list[Table] = []
     for obj in tables:
         if issubclass_safe(obj, SQLDataclass):
             table = obj.__table__  # type: ignore[union-attr]
+            if table is None:
+                continue
         elif isinstance(obj, str):
             if obj not in registry.metadata.tables:
                 raise ValueError(f'table {obj!r} does not exist in registry')

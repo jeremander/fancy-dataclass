@@ -5,10 +5,21 @@
 ## v0.13.0
 
 - `SQLDataclass`
-  - When using a base class, may not want to register/create the base automatically...
-    - Just set registry to `None`? Or, just don't subclass `SQLDataclass`?
+  - Use `sqlalchemy` itself for type map
+    - E.g. `registry._resolve_type(int)` or `sqlalchemy.sql.sqltypes._type_map[int]`
+      - Doesn't strip `Optional` on its own
+    - Test `Literal`
   - Support relationships
     - Should they be explicit fields or no? How to exclude from `__init__`?
+
+    ```python
+    registry.map_imperatively(
+        Child,
+        child_table,
+        properties={"parent": relationship("Parent", back_populates="children")},
+    )
+    ```
+
   - Full test coverage
   - Fully update docs
     - No more `register`
