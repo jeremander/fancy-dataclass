@@ -104,12 +104,14 @@ class SQLDataclassSettings(MixinSettings):
     - `sql_table_name`: name of the `sqlalchemy` table (defaults to the class name)
     - `sql_extra_columns`: additional columns (beyond the dataclass fields) to be stored in the table
     - `sql_table_kwargs`: keyword arguments to be passed to the `sqlalchemy.Table` constructor for the class's table
+    - `sql_auto_primary_key`: if no primary key field is specified, automatically creates one if this is set to a string
     """
 
     sql_registry: Registry = DEFAULT_REGISTRY
     sql_table_name: Optional[str] = None
     sql_extra_columns: Optional[dict[str, Column[Any]]] = None
     sql_table_kwargs: Optional[dict[str, Any]] = None
+    sql_auto_primary_key: Optional[str] = '_id'
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -194,10 +196,17 @@ class SQLDataclass(DataclassMixin):
             # re-sort columns to ensure primary keys come first
             cols = dict(sorted(cols.items(), key=lambda pair: pair[0] not in primary_keys))
         else:
-            if '_id' in cols:
-                raise ValueError(f'no primary key found for {cls.__name__!r}')
-            # add an auto-incrementing primary key with '_id' column
-            cols = {'_id': Column('_id', Integer, primary_key=True), **cols}
+            auto_key = settings.sql_auto_primary_key
+            err = f'no primary key found for {cls.__name__!r}'
+            if auto_key is None:
+                raise ValueError(err)
+            if auto_key in cols:
+                raise ValueError(
+                    f'{err}, and could not generate automatic primary key column with name {auto_key!r} since this '
+                    'column already exists'
+                )
+            # add an auto-incrementing primary key
+            cols = {auto_key: Column(auto_key, Integer, primary_key=True), **cols}
         table_name = cls.__name__ if (settings.sql_table_name is None) else settings.sql_table_name
         table_kwargs = {} if (settings.sql_table_kwargs is None) else settings.sql_table_kwargs
         cls.__table__ = Table(table_name, settings.sql_registry.metadata, *cols.values(), **table_kwargs)

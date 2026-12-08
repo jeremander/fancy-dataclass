@@ -12,6 +12,7 @@ import pytest
 import sqlalchemy
 from sqlalchemy import JSON, Column, DateTime, Engine, Integer, Numeric, PickleType, String, create_engine, select, text
 from sqlalchemy.exc import SQLAlchemyError
+import sqlalchemy.orm
 from sqlalchemy.orm import Session, sessionmaker
 from typing_extensions import Doc
 
@@ -108,7 +109,6 @@ def clear_registry() -> Iterator[None]:
     finally:
         for (name, table) in dict(DEFAULT_REGISTRY.metadata.tables).items():
             if name not in _GLOBAL_SQL_TABLE_NAMES:
-                DEFAULT_REGISTRY.dispose()
                 DEFAULT_REGISTRY.metadata.remove(table)
 
 @pytest.fixture
@@ -314,7 +314,7 @@ def test_autoincrement(sqlite_engine: Engine, autoincrement: Optional[str | bool
     SessionLocal = sessionmaker(bind=sqlite_engine)
     does_autoincrement = autoincrement is not False
     @dataclass
-    class DC(SQLDataclass):
+    class DC(SQLDataclass, sql_registry=sqlalchemy.orm.registry()):
         x: Optional[int] = field(default=None, metadata=metadata)
     DC.create_table(sqlite_engine)
     with SessionLocal() as session:
@@ -338,6 +338,55 @@ def test_autoincrement(sqlite_engine: Engine, autoincrement: Optional[str | bool
         session.commit()
         objs = list(session.query(DC).all())
         assert objs[-1] == obj2
+
+def test_primary_key_ordering() -> None:
+    """Tests the reordering of columns to put the primary keys first."""
+    def _check_columns(cls: type[SQLDataclass], col_is_pk: dict[str, bool]) -> None:
+        assert {column.name : column.primary_key for column in cls.__table__.columns} == col_is_pk
+    @dataclass
+    class DCPkReorder1(SQLDataclass):
+        a: int
+        b: int = field(metadata={'sql_primary_key': True})
+    _check_columns(DCPkReorder1, {'b': True, 'a': False})
+    @dataclass
+    class DCPkReorder2(SQLDataclass):
+        a: str = field(metadata={'sql_primary_key': True})
+        b: int
+        c: int = field(metadata={'sql_primary_key': True})
+    _check_columns(DCPkReorder2, {'a': True, 'c': True, 'b': False})
+
+def test_auto_primary_key() -> None:
+    """Tests the automatic generation of a primary key column when none is specified explicitly."""
+    @dataclass
+    class DCAutoPK(SQLDataclass):
+        x: int
+    assert [column.name for column in DCAutoPK.__table__.columns] == ['_id', 'x']
+    with pytest.raises(ValueError, match="no primary key found for 'DCAutoPKNone'"):
+        @dataclass
+        class DCAutoPKNone(SQLDataclass, sql_auto_primary_key=None):
+            x: int
+    with pytest.raises(
+        ValueError,
+        match=(
+            "no primary key found for 'DCAutoPKCollision', and could not generate automatic primary key column with "
+            "name '_id' since this column already exists"
+        )
+    ):
+        @dataclass
+        class DCAutoPKCollision(SQLDataclass):
+            _id: str
+    @dataclass
+    class DCAutoPKNoCollision(SQLDataclass, sql_auto_primary_key='_key'):
+        _id: str
+    assert [column.name for column in DCAutoPKNoCollision.__table__.columns] == ['_key', '_id']
+    @dataclass
+    class DCAutoPKIgnored1(SQLDataclass):
+        x: int = field(metadata={'sql_primary_key': True})
+    assert [column.name for column in DCAutoPKIgnored1.__table__.columns] == ['x']
+    @dataclass
+    class DCAutoPKIgnored2(SQLDataclass):
+        _id: int = field(metadata={'sql_primary_key': True})
+    assert [column.name for column in DCAutoPKIgnored2.__table__.columns] == ['_id']
 
 @pytest.mark.parametrize('check', [False, True])
 def test_create_table(sqlite_engine: Engine, check: bool) -> None:

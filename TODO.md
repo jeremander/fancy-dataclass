@@ -6,8 +6,7 @@
 
 - `SQLDataclass`
   - When using a base class, may not want to register/create the base automatically...
-  - Automatic integer auto-increment primary key column via class settings
-    - Already adds this, but make a flag to toggle it off
+    - Just set registry to `None`? Or, just don't subclass `SQLDataclass`?
   - Support relationships
     - Should they be explicit fields or no? How to exclude from `__init__`?
   - Full test coverage
