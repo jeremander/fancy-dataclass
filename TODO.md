@@ -15,6 +15,9 @@
     - No more `register`
     - Primary key (default `_id`)
     - Relationships
+- Field type resolution
+  - Avoid `field.type` everywhere in favor of `get_type_hints`, to resolve forward refs?
+  - Also cache `get_type_hints` call?
 - Documentation
   - Changelog
 - Try `ty`?

@@ -686,6 +686,7 @@ class CLIDataclass(DocDataclass):
         for fld in fields(cls):  # type: ignore[arg-type]
             name = fld.name
             tp = _dataclass_field_type_cached(cls, name)  # type: ignore[arg-type]
+            is_optional = type_is_optional(tp)
             is_subcommand = fld.metadata.get('subcommand', False)
             origin_type = get_origin(tp)
             if origin_type in _UNION_TYPES:
@@ -711,7 +712,7 @@ class CLIDataclass(DocDataclass):
                     elif issubclass_safe(origin_type, tuple):
                         val = tuple(val)
                 kwargs[name] = val
-            elif type_is_optional(cast(type, fld.type)) and (get_default_field_value(fld) is MISSING):
+            elif is_optional and (get_default_field_value(fld) is MISSING):
                 # positional optional argument with no default: fill in None
                 kwargs[name] = None
         return cls(**kwargs)

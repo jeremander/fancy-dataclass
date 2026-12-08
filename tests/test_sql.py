@@ -108,6 +108,7 @@ def clear_registry() -> Iterator[None]:
     finally:
         for (name, table) in dict(DEFAULT_REGISTRY.metadata.tables).items():
             if name not in _GLOBAL_SQL_TABLE_NAMES:
+                DEFAULT_REGISTRY.dispose()
                 DEFAULT_REGISTRY.metadata.remove(table)
 
 @pytest.fixture
@@ -304,6 +305,7 @@ def test_sql_exclude(sqlite_engine: Engine, session: Session) -> None:
     assert not hasattr(result, 'y')
 
 @pytest.mark.parametrize('autoincrement', [None, 'auto', False, True])
+@pytest.mark.filterwarnings('ignore:.*Primary key.*')
 def test_autoincrement(sqlite_engine: Engine, autoincrement: Optional[str | bool]) -> None:
     """Tests auto-incrementing behavior of a primary key field."""
     metadata: dict[str, Any] = {'sql_primary_key': True}
@@ -323,7 +325,6 @@ def test_autoincrement(sqlite_engine: Engine, autoincrement: Optional[str | bool
         if does_autoincrement:
             session.commit()
             # NOTE: object has mutated
-            # TODO: what if the class is frozen?
             assert obj1.x == 1
             assert session.query(DC).one() == obj1
         else:
