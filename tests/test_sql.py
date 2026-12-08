@@ -14,9 +14,9 @@ from sqlalchemy import (
     JSON,
     Column,
     DateTime,
+    Double,
     Engine,
     Integer,
-    Numeric,
     PickleType,
     String,
     Table,
@@ -89,7 +89,7 @@ class ExampleExclude(SQLDataclass):
 
 @dataclass
 class MetaFields(SQLDataclass):
-    a: int = field(metadata={'sql_column_type': Integer})
+    a: int = field(metadata={'sql_column_type': Integer()})
     b: str = field(metadata={'sql_column_type': String})
     c: dict[str, Any] = field(metadata={'sql_column_type': JSON})
 
@@ -154,7 +154,7 @@ def test_sql_registry_class_attribute() -> None:
 EXAMPLE_COLS = [
     ('_id', Integer),
     ('a', Integer),
-    ('b', Numeric),
+    ('b', Double),
     ('c', String),
     ('d', DateTime),
     ('e', PickleType),

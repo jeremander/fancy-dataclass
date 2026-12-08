@@ -1,6 +1,5 @@
 from collections.abc import Mapping, Sequence
 from dataclasses import MISSING, Field, dataclass, fields
-from datetime import datetime
 from typing import (
     Any,
     ClassVar,
@@ -12,20 +11,16 @@ from typing import (
 )
 
 from sqlalchemy import (
-    Boolean,
     Column,
     Connection,
-    DateTime,
     Engine,
     ForeignKey,
     Integer,
-    LargeBinary,
-    Numeric,
     PickleType,
-    String,
     Table,
 )
 import sqlalchemy.orm
+from sqlalchemy.sql.sqltypes import TypeEngine
 from typing_extensions import override
 
 from fancy_dataclass.mixin import DataclassMixin
@@ -53,27 +48,18 @@ DEFAULT_REGISTRY = sqlalchemy.orm.registry()
 # HELPER FUNCTIONS #
 ####################
 
-def _get_column_type(tp: type) -> type:
+def _get_column_type(tp: type, *, registry: Registry = DEFAULT_REGISTRY) -> TypeEngine[Any]:
     """Converts from a Python type to a corresponding sqlalchemy column type.
 
     Args:
         tp: A Python type
+        registry: A sqlalchemy registry which implements the type map via its `_resolve_type` method
 
     Returns:
         Corresponding sqlalchemy column type"""
-    if issubclass(tp, str):
-        return String
-    if issubclass(tp, bool):
-        return Boolean
-    if issubclass(tp, int):
-        return Integer
-    if issubclass(tp, float):
-        return Numeric
-    if issubclass(tp, bytes):
-        return LargeBinary
-    if issubclass(tp, datetime):
-        return DateTime
-    return PickleType
+    if (col_type := registry._resolve_type(tp)) is None:
+        return PickleType()
+    return col_type
 
 def _get_base_type_for_field_type(field_type: Any) -> type:
     """Unwraps a compound type wrapping a base type."""
@@ -170,7 +156,7 @@ class SQLDataclassFieldSettings(FieldSettings):
     """
 
     sql_column_name: Optional[str] = None
-    sql_column_type: Optional[type] = None
+    sql_column_type: Optional[type[TypeEngine[Any]] | TypeEngine[Any]] = None
     sql_primary_key: bool = False
     sql_column_kwargs: Optional[dict[str, Any]] = None
     sql_exclude: bool = False
