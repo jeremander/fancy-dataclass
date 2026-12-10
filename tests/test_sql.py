@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 import pickle
-from typing import Annotated, Any, Optional
+from typing import Annotated, Any, Literal, Optional
 import warnings
 
 import numpy as np
@@ -28,6 +28,7 @@ from sqlalchemy import (
 from sqlalchemy.exc import SQLAlchemyError
 import sqlalchemy.orm
 from sqlalchemy.orm import Session, sessionmaker
+import sqlalchemy.sql.sqltypes
 from typing_extensions import Doc
 
 from fancy_dataclass.sql import DEFAULT_REGISTRY, SQLDataclass, create_all_tables, drop_all_tables
@@ -196,6 +197,7 @@ def test_example(sqlite_engine: Engine, session: Session) -> None:
         assert len(tup) == 8
         assert tup[0] == 1
         assert tup[1:4] == (3, 4.7, 'abc')
+        # unpickling the raw bytes in the DB produces the original object
         obj = pickle.loads(tup[-1])
         assert obj == ex.g
         with pytest.raises(StopIteration):  # nonexistent table
@@ -235,6 +237,29 @@ def test_annotated_type() -> None:
     col = cols['x']
     assert col.name == 'x'
     assert type(col.type) is Integer
+
+def test_literal_type() -> None:
+    """Tests a Literal field type."""
+    # string options
+    @dataclass
+    class DCLit1(SQLDataclass):
+        x: Literal['a', 'b']
+    cols = DCLit1.get_columns()
+    assert list(cols) == ['x']
+    col = cols['x']
+    assert col.name == 'x'
+    assert type(col.type) is sqlalchemy.sql.sqltypes.Enum
+    assert col.type.enums == ['a', 'b']
+    # int options (not supported by sqlalchemy by default)
+    with pytest.raises(SQLAlchemyError, match="Can't create string-based Enum datatype from non-string values"):
+        @dataclass
+        class DCLit2(SQLDataclass):
+            x: Literal[1, 2]
+    # mixed types (also not supported)
+    with pytest.raises(SQLAlchemyError, match="Can't create string-based Enum datatype from non-string values"):
+        @dataclass
+        class DCLit3(SQLDataclass):
+            x: Literal['a', 1]
 
 def test_duplicate_class_name() -> None:
     """Tests that creating two SQLDataclass subclasses with the same name results in an error."""

@@ -5,10 +5,6 @@
 ## v0.13.0
 
 - `SQLDataclass`
-  - Use `sqlalchemy` itself for type map
-    - E.g. `registry._resolve_type(int)` or `sqlalchemy.sql.sqltypes._type_map[int]`
-      - Doesn't strip `Optional` on its own
-    - Test `Literal`
   - Support relationships
     - Should they be explicit fields or no? How to exclude from `__init__`?
 

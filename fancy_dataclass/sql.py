@@ -3,6 +3,7 @@ from dataclasses import MISSING, Field, dataclass, fields
 from typing import (
     Any,
     ClassVar,
+    Literal,
     Optional,
     TypeAlias,
     TypeVar,
@@ -64,7 +65,7 @@ def _get_column_type(tp: type, *, registry: Registry = DEFAULT_REGISTRY) -> Type
 def _get_base_type_for_field_type(field_type: Any) -> type:
     """Unwraps a compound type wrapping a base type."""
     origin = _get_origin_cached(field_type)
-    if not origin:
+    if origin in [None, Literal]:
         return cast(type, field_type)
     if origin in _UNION_TYPES:
         # use the type of the first argument
