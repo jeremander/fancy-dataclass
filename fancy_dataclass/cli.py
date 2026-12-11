@@ -656,6 +656,7 @@ class CLIDataclass(DocDataclass):
             if is_optional:
                 tp = get_args(tp)[0]
             if issubclass_safe(tp, CLIDataclass):
+                assert isinstance(tp, type)
                 # recursively gather arguments for nested CLIDataclass
                 val = tp.args_to_dict(args)  # type: ignore[attr-defined]
                 is_nested_field = True
@@ -700,9 +701,10 @@ class CLIDataclass(DocDataclass):
                     ]
                     assert len(tp_args) == 1, f'exactly one type within {tp} should have command name {subcommand}'
                     assert issubclass_safe(tp_args[0], CLIDataclass)
-                tp = tp_args[0] if (subcommand or (not is_subcommand)) else None  # type: ignore[assignment]
+                tp = tp_args[0] if (subcommand or (not is_subcommand)) else None
             if tp and issubclass_safe(tp, CLIDataclass):
                 # handle nested CLIDataclass
+                assert isinstance(tp, type)
                 kwargs[name] = tp.from_args(args)  # type: ignore[attr-defined]
             elif name in d:
                 val = d[name]

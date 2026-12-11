@@ -390,6 +390,7 @@ class DictDataclass(ValidatedDataclass, validate=True):
             settings = cls._dict_dataclass_field_settings(fld.name)
             if fld.name in flattened_field_names:
                 tp = _dataclass_field_type_cached(cls, fld.name)  # type: ignore[arg-type]
+                assert isinstance(tp, type)
                 assert issubclass(tp, DictDataclass)
                 inner_map = tp._get_field_key_map_cached()
                 inner_names = [name for names in inner_map.values() for name in names]
@@ -437,6 +438,7 @@ class DictDataclass(ValidatedDataclass, validate=True):
                 continue
             tp = _dataclass_field_type_cached(cls, fld.name)  # type: ignore[arg-type]
             if fld.name in flattened_field_names:
+                assert isinstance(tp, type)
                 assert issubclass(tp, DictDataclass)
                 keys = field_key_map.get(fld.name, [])
                 converters[fld.name] = partial(_convert_flattened, keys=keys, tp=tp)

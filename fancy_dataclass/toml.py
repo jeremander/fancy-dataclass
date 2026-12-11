@@ -178,7 +178,7 @@ class TOMLDataclass(
                 continue
             tp = _dataclass_field_type_cached(cls, key)
             if issubclass_safe(tp, TOMLDataclass):
-                val = _dict_to_toml_table(tp._dict_to_document(val))  # type: ignore[attr-defined]
+                val = _dict_to_toml_table(tp._dict_to_document(val))  # type: ignore[union-attr]
             else:
                 val = _make_toml_element(val)
             if isinstance(val, tomlkit.items.Table) and val and comment_elts:

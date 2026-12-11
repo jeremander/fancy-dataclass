@@ -488,7 +488,7 @@ def _get_all_stack_variables() -> dict[str, Any]:
         globs.update(finfo.frame.f_locals)
     return globs
 
-def dataclass_field_type(cls: DataclassType, name: str) -> type:
+def dataclass_field_type(cls: DataclassType, name: str) -> TypeLike:
     """Given a dataclass type and field name, gets the dataclass field's type annotation.
 
     If the annotation is a string, resolves it to a type (see PEP 563, 649).
@@ -511,7 +511,7 @@ def dataclass_field_type(cls: DataclassType, name: str) -> type:
     return cast(type, annotations[name])
 
 @cache
-def _dataclass_field_type_cached(cls: DataclassType, name: str) -> type:
+def _dataclass_field_type_cached(cls: DataclassType, name: str) -> TypeLike:
     return dataclass_field_type(cls, name)
 
 # VALIDATION
