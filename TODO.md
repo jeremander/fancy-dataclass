@@ -4,6 +4,7 @@
 
 ## v0.13.0
 
+- Have `dataclass_field_type` return broader type?
 - `SQLDataclass`
   - Support relationships
     - Should they be explicit fields or no? How to exclude from `__init__`?
@@ -20,10 +21,13 @@
   - Fully update docs
     - No more `register`
     - Primary key (default `_id`)
+      - Note `autoincrement` is set to `auto` so an integer primary key (not a foreign key) gets this by default, link to docs
     - Relationships
 - Field type resolution
   - Avoid `field.type` everywhere in favor of `get_type_hints`, to resolve forward refs?
   - Also cache `get_type_hints` call?
+- Make field settings a `Mapping`, combinable with `|` to get more type safety for settings
+  - Make the class and field settings types be more publicly available attributes on the dataclass type itself? Remove dunders?
 - Documentation
   - Changelog
 - Try `ty`?

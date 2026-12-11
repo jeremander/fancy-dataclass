@@ -217,6 +217,15 @@ def test_check_type(obj: Any, tp: Any, output: bool) -> None:
     ('d', list[int]),
     ('e', Never),
 ])
-def test_dataclass_field_type(name: str, tp: TypeLike) -> None:
-    """Tests the dataclass_field_type helper function."""
+def test_dataclass_field_type_valid(name: str, tp: TypeLike) -> None:
+    """Tests the dataclass_field_type helper function, for valid fields."""
     assert dataclass_field_type(DC, name) == tp
+
+def test_dataclass_field_type_invalid() -> None:
+    """Tests the dataclass_field_type helper function, for invalid fields."""
+    @dataclass
+    class DC:
+        a: Optional['fake']  # type: ignore[name-defined]  # noqa: F821
+    assert str(dataclass_field_type(DC, 'a')) == "typing.Optional[ForwardRef('fake')]"
+    with pytest.raises(AttributeError, match="type .*DC has no dataclass field 'b'"):
+        _ = dataclass_field_type(DC, 'b')

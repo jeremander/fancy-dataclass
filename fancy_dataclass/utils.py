@@ -27,7 +27,6 @@ from typing import (
     cast,
     get_args,
     get_origin,
-    get_type_hints,
 )
 
 from typeguard import CollectionCheckStrategy, TypeCheckError, check_type
@@ -245,7 +244,7 @@ def get_annotated_elements(tp: TypeLike) -> Optional[tuple[TypeLike, tuple[Any, 
     args = get_args(tp)
     return (args[0], args[1:])
 
-def eval_type_str(type_str: str) -> type:
+def eval_type_str(type_str: str) -> TypeLike:
     """Gets the fully-evaluated type from a "stringized" type.
 
     Args:
@@ -462,12 +461,23 @@ def get_default_field_value(fld: Field[Any]) -> Any:
         return fld.default_factory()
     return MISSING
 
-def get_annotations(cls: type) -> dict[str, Any]:
-    """Given a type, gets a dict mapping from field names to types."""
-    anns: dict[str, Any] = {}
-    for tp in cls.mro()[::-1]:
-        anns.update(getattr(tp, '__annotations__', {}))
-    return anns
+def _strip_annotated_type(tp: TypeLike) -> TypeLike:
+    """Given a type, if it is an Annotated type, returns the underlying type.
+    Otherwise, returns the original type."""
+    match get_annotated_elements(tp):
+        case (tp, _):
+            return tp
+        case _:
+            return tp
+
+def _get_all_annotations(cls: type) -> dict[str, Any]:
+    """Given a type, gets a dict mapping from field names to types.
+    This includes ancestor classes."""
+    return {
+        name: _strip_annotated_type(field_type)
+        for tp in cls.mro()[::-1]
+        for (name, field_type) in getattr(tp, '__annotations__', {}).items()
+    }
 
 def _get_all_stack_variables() -> dict[str, Any]:
     """Gets a dict of global and local variables for all frames of the current call stack."""
@@ -492,15 +502,13 @@ def dataclass_field_type(cls: DataclassType, name: str) -> type:
 
     Raises:
         AttributeError: if there is no dataclass field with the given name"""
-    try:
-        try:
-            return cast(type, get_type_hints(cls)[name])
-        except NameError:  # try to resolve string annotation manually
-            field_type_str = cls.__annotations__[name]
-            assert isinstance(field_type_str, str)
-            return eval_type_str(field_type_str)
-    except KeyError:
+    annotations = _get_all_annotations(cls)
+    if name not in annotations:
         raise AttributeError(f'type {get_type_name(cls)} has no dataclass field {name!r}') from None
+    field_type = annotations[name]
+    if isinstance(field_type, str):
+        return cast(type, _strip_annotated_type(eval_type_str(field_type)))
+    return cast(type, annotations[name])
 
 @cache
 def _dataclass_field_type_cached(cls: DataclassType, name: str) -> type:
