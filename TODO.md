@@ -4,7 +4,6 @@
 
 ## v0.13.0
 
-- Have `dataclass_field_type` return broader type?
 - `SQLDataclass`
   - Support relationships
     - Should they be explicit fields or no? How to exclude from `__init__`?

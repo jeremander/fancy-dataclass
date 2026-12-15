@@ -1,7 +1,7 @@
 """Various utility functions and classes."""
 
 import collections.abc
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Hashable, Sequence
 from contextlib import suppress
 import dataclasses
 from dataclasses import MISSING, Field, is_dataclass
@@ -38,6 +38,8 @@ if TYPE_CHECKING:
 
 
 T = TypeVar('T')
+K = TypeVar('K', bound=Hashable)
+V = TypeVar('V')
 
 AnyPath: TypeAlias = str | Path
 AnyIO: TypeAlias = IO[str] | IO[bytes]
@@ -171,7 +173,7 @@ def get_version_string(version: AnyVersion) -> str:
 
 # DICT MANIPULATION
 
-def safe_dict_update(d1: dict[str, Any], d2: dict[str, Any]) -> None:
+def safe_dict_update(d1: dict[K, V], d2: dict[K, V]) -> None:
     """Updates the first dict with the second, in-place.
 
     Args:
