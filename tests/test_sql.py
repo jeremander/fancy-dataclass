@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 import pickle
+from sqlite3 import Connection
 from typing import Annotated, Any, Literal, Optional
 import warnings
 
@@ -22,12 +23,14 @@ from sqlalchemy import (
     Table,
     UniqueConstraint,
     create_engine,
+    event,
     select,
     text,
 )
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 import sqlalchemy.orm
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session, relationship, sessionmaker
+from sqlalchemy.pool import ConnectionPoolEntry
 import sqlalchemy.sql.sqltypes
 from typing_extensions import Doc
 
@@ -118,6 +121,11 @@ _GLOBAL_SQL_TABLE_NAMES = {cls.__table__.name for cls in [  # type: ignore[attr-
 def sqlite_engine(tmpdir: Path) -> Iterator[Engine]:
     path = f'sqlite:///{tmpdir}/test.sqlite'
     engine = create_engine(path)
+    @event.listens_for(engine, 'connect')
+    def enable_sqlite_fks(conn: Connection, record: ConnectionPoolEntry) -> None:
+        cursor = conn.cursor()
+        cursor.execute('PRAGMA foreign_keys=ON')
+        cursor.close()
     yield engine
     engine.dispose()  # explicitly close pooled connections
 
@@ -671,3 +679,92 @@ def test_no_register_parent_class(sqlite_engine: Engine) -> None:
         x: int
     assert list(registry2.metadata.tables) == ['Child2']
     assert set(DEFAULT_REGISTRY.metadata.tables).isdisjoint({'Parent2', 'Child2'})
+
+
+class TestRelationship:
+    """Tests for relationships between tables."""
+
+    def test_init_false_forced(self) -> None:
+        """Tests that init=False is set automatically on a relationship field."""
+        registry = sqlalchemy.orm.registry()
+        @dataclass
+        class Parent(SQLDataclass, sql_registry=registry):
+            _id: int = field(metadata={'sql_primary_key': True})
+        @dataclass(kw_only=True)
+        class Child(SQLDataclass, sql_registry=registry):
+            _id: int = field(metadata={'sql_primary_key': True})
+            parent_id: int = field(metadata={'sql_foreign_keys': ['Parent._id']})
+            parent: Parent = field(metadata={'sql_relationship': True})
+        assert Child.__dataclass_fields__['_id'].init is True
+        assert Child.__dataclass_fields__['parent'].init is False
+        child = Child(_id=0, parent_id=0)  # type: ignore[call-arg]
+        assert child._id == 0
+        assert child.parent_id == 0
+        assert child.parent is None
+
+    @pytest.mark.parametrize('string_annotation', [False, True])
+    @pytest.mark.parametrize('optional', [False, True])
+    @pytest.mark.parametrize('sql_relationship', [
+        lambda parent_cls: relationship(parent_cls),
+        lambda parent_cls: relationship(parent_cls.__name__),
+        lambda parent_cls: relationship(),
+        lambda parent_cls: True,
+    ])
+    def test_many_to_one(
+        self,
+        sqlite_engine: Engine,
+        session: Session,
+        string_annotation: bool,
+        optional: bool,
+        sql_relationship: Callable[[type], Any],
+    ) -> None:
+        """Tests a many-to-one relationship."""
+        registry = sqlalchemy.orm.registry()
+        @dataclass
+        class Parent(SQLDataclass, sql_registry=registry):
+            _id: int = field(metadata={'sql_primary_key': True})
+        @dataclass
+        class ChildBase:
+            _id: int = field(metadata={'sql_primary_key': True})
+            parent_id: int = field(metadata={'sql_foreign_keys': ['Parent._id']})
+        metadata = {'sql_relationship': sql_relationship(Parent)}
+        match (string_annotation, optional):
+            case (True, True):
+                class _Child(ChildBase, SQLDataclass, sql_registry=registry):
+                    parent: Optional['Parent'] = field(init=False, metadata=metadata)
+            case (True, False):
+                class _Child(ChildBase, SQLDataclass, sql_registry=registry):
+                    parent: 'Parent' = field(init=False, metadata=metadata)
+            case (False, True):
+                class _Child(ChildBase, SQLDataclass, sql_registry=registry):
+                    parent: Optional[Parent] = field(init=False, metadata=metadata)
+            case (False, False):
+                class _Child(ChildBase, SQLDataclass, sql_registry=registry):
+                    parent: Parent = field(init=False, metadata=metadata)
+        Child = dataclass(_Child)
+        create_all_tables(sqlite_engine, registry)
+        parent = Parent(_id=0)
+        session.add(parent)
+        children = [Child(_id=0, parent_id=0), Child(_id=1, parent_id=0)]
+        assert children[0].parent is None
+        session.add_all(children)
+        session.commit()
+        children = list(session.query(Child).all())
+        assert children[0].parent is parent
+        # nonexistent parent
+        child = Child(_id=2, parent_id=1)
+        assert child.parent is None
+        session.add(child)
+        with pytest.raises(IntegrityError, match='FOREIGN KEY constraint failed'):
+            session.commit()
+        session.rollback()
+        assert list(session.query(Child).all()) == children
+        # missing parent
+        child = Child(_id=2, parent_id=None)  # type: ignore[arg-type]
+        assert child.parent is None
+        session.add(child)
+        session.commit()
+        assert list(session.query(Child).all()) == children + [child]
+
+# TODO: bidirectional relationship with back_populates
+# TODO: symmetric many-to-many

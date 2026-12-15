@@ -6,22 +6,13 @@
 
 - `SQLDataclass`
   - Support relationships
-    - Should they be explicit fields or no? How to exclude from `__init__`?
-
-    ```python
-    registry.map_imperatively(
-        Child,
-        child_table,
-        properties={"parent": relationship("Parent", back_populates="children")},
-    )
-    ```
-
   - Full test coverage
   - Fully update docs
     - No more `register`
     - Primary key (default `_id`)
       - Note `autoincrement` is set to `auto` so an integer primary key (not a foreign key) gets this by default, link to docs
     - Relationships
+      - `init=False` required for static type-safety
 - Field type resolution
   - Avoid `field.type` everywhere in favor of `get_type_hints`, to resolve forward refs?
   - Also cache `get_type_hints` call?

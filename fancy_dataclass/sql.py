@@ -1,8 +1,12 @@
-from collections.abc import Mapping, Sequence
-from dataclasses import MISSING, Field, dataclass, fields
+from collections.abc import Iterable, Mapping, Sequence
+from copy import copy
+from dataclasses import MISSING, Field, dataclass, fields, is_dataclass
+from functools import wraps
+import inspect
 from typing import (
     Any,
     ClassVar,
+    ForwardRef,
     Literal,
     Optional,
     TypeAlias,
@@ -21,6 +25,7 @@ from sqlalchemy import (
     Table,
 )
 import sqlalchemy.orm
+from sqlalchemy.orm import Relationship, relationship
 from sqlalchemy.sql.sqltypes import TypeEngine
 from typing_extensions import override
 
@@ -28,6 +33,7 @@ from fancy_dataclass.mixin import DataclassMixin
 from fancy_dataclass.settings import FieldSettings, MixinSettings
 from fancy_dataclass.utils import (
     _UNION_TYPES,
+    DataclassType,
     _dataclass_field_type_cached,
     _get_origin_cached,
     get_default_field_value,
@@ -37,6 +43,7 @@ from fancy_dataclass.utils import (
 
 
 T = TypeVar('T')
+
 Registry: TypeAlias = sqlalchemy.orm.decl_api.registry
 Bind: TypeAlias = Engine | Connection
 TableArgs: TypeAlias = dict[str, Any] | tuple[Any, ...]
@@ -67,7 +74,7 @@ def _get_base_type_for_field_type(field_type: Any) -> type:
     origin = _get_origin_cached(field_type)
     if origin in [None, Literal]:
         return cast(type, field_type)
-    if origin in _UNION_TYPES:
+    if origin in [*_UNION_TYPES, list]:
         # use the type of the first argument
         # (column should be nullable by default if the type is optional)
         tp_args = get_args(field_type)
@@ -108,6 +115,22 @@ def _ensure_primary_key_cols_are_first(
         )
     # add an auto-incrementing primary key
     return {auto_key: Column(auto_key, Integer, primary_key=True), **cols}
+
+def _omit_from_init(cls: DataclassType, names: Iterable[str]) -> None:
+    name_set = set(names)
+    orig_init = cls.__init__
+    orig_sig = inspect.signature(orig_init)
+    params = [param for param in orig_sig.parameters.values() if (param.name not in name_set)]
+    new_sig = inspect.Signature(params)
+    omit_params = [name for name in orig_sig.parameters if (name in name_set)]
+    @wraps(orig_init)
+    def __init__(self: Any, *args: Any, **kwargs: Any) -> None:
+        bound = new_sig.bind(self, *args, **kwargs)
+        kwargs = {key: val for (key, val) in bound.arguments.items() if (key != 'self')}
+        kwargs.update(dict.fromkeys(omit_params, None))
+        orig_init(self, **kwargs)
+    __init__.__signature__ = new_sig  # type: ignore[attr-defined]
+    cls.__init__ = __init__  # type: ignore[method-assign]
 
 
 ############
@@ -154,6 +177,10 @@ class SQLDataclassFieldSettings(FieldSettings):
     - `sql_exclude`: if `True`, exclude this field as a table column (default `False`)
     - `sql_foreign_keys`: list of foreign keys associated with this field, each a string of the form
     `[TABLE_NAME].[COLUMN_NAME]`
+    - `sql_relationship`:
+        - If a `sqlalchemy.orm.Relationship` instance, use it to configure the field as a relationship-derived property.
+        - If `True`, designate the field as a relationship-derived property with the default settings.
+        - If `False`, designate the field as an ordinary column, not a relationship.
     """
 
     sql_column_name: Optional[str] = None
@@ -162,6 +189,7 @@ class SQLDataclassFieldSettings(FieldSettings):
     sql_column_kwargs: Optional[dict[str, Any]] = None
     sql_exclude: bool = False
     sql_foreign_keys: Optional[tuple[str, ...] | list[str]] = None
+    sql_relationship: bool | Relationship[Any] = False
 
     def __post_init__(self) -> None:
         if isinstance(self.sql_foreign_keys, str):
@@ -232,13 +260,22 @@ class SQLDataclass(DataclassMixin):
             *table_args,
             **table_kwargs,
         )
-        settings.sql_registry.map_imperatively(cls, cls.__table__)
+        relationships = cls.get_relationships()
+        properties = relationships
+        settings.sql_registry.map_imperatively(cls, cls.__table__, properties=properties)
+        # force any relationship fields to set init=False
+        assert is_dataclass(cls)
+        for fld in fields(cls):
+            if fld.name in relationships:
+                fld.init = False
+        _omit_from_init(cls, list(relationships))
 
     @classmethod
     def _get_columns_for_field(cls, fld: Field[Any]) -> dict[str, Column[Any]]:
         """Given a dataclass field for the class, returns a dict from column names to `sqlalchemy.Column` objects."""
         settings = cls._sql_dataclass_field_settings(fld.name)
-        if settings.sql_exclude:  # skip fields whose 'sql_exclude' setting is True
+        if (settings.sql_relationship is not False) or settings.sql_exclude:
+            # skip fields which are relationships or whose 'sql_exclude' setting is True
             return {}
         column_name = fld.name if (settings.sql_column_name is None) else settings.sql_column_name
         column_type = settings.sql_column_type
@@ -248,7 +285,7 @@ class SQLDataclass(DataclassMixin):
             if issubclass_safe(tp, SQLDataclass):  # nested SQLDataclass
                 return cast(type[SQLDataclass], tp).get_columns()
             column_type = _get_column_type(tp)
-        # TODO: setting columns with nullable=False seems to break things for nested SQLDataclasses
+        # TODO: non-optional fields should set nullable=False, but this seems to break things for nested SQLDataclasses?
         column_kwargs = {}
         if (default := get_default_field_value(fld)) is not MISSING:
             column_kwargs['default'] = default
@@ -262,7 +299,7 @@ class SQLDataclass(DataclassMixin):
 
     @classmethod
     def get_columns(cls) -> dict[str, Column[Any]]:
-        """Gets a mapping from the class's field names to `sqlalchemy.Column` objects.
+        """Gets a mapping from column names to `sqlalchemy.Column` objects.
 
         Returns:
             Dict from column names to `Column` objects"""
@@ -274,6 +311,40 @@ class SQLDataclass(DataclassMixin):
                     raise ValueError(f'duplicate column name {key!r}')
                 cols[key] = val
         return cols
+
+    @classmethod
+    def _get_relationship_for_field(cls, fld: Field[Any]) -> Optional[Relationship[Any]]:
+        """Given a dataclass field for the class, returns a `sqlalchemy.orm.Relationship` object corresponding to the
+        field if it is configured as such, and `None` otherwise."""
+        settings = cls._sql_dataclass_field_settings(fld.name)
+        if (settings.sql_relationship is False) or settings.sql_exclude:
+            # skip fields which are not relationships or whose 'sql_exclude' setting is True
+            return None
+        tp = _dataclass_field_type_cached(cls, fld.name)  # type: ignore[arg-type]
+        tp = _get_base_type_for_field_type(tp)
+        if isinstance(tp, ForwardRef):
+            # extract referenced type from a ForwardRef
+            tp = tp.__forward_arg__
+        if isinstance(settings.sql_relationship, Relationship):
+            rel = settings.sql_relationship
+            if rel.argument is None:
+                # fill in the table argument based on the field type
+                rel = copy(rel)
+                rel.argument = tp
+            return rel
+        return relationship(tp)
+
+    @classmethod
+    def get_relationships(cls) -> dict[str, Relationship[Any]]:
+        """Gets a mapping from class field names to `sqlalchemy.orm.Relationship` objects.
+
+        Returns:
+            Dict from class field names to `Relationship` objects."""
+        relationships: dict[str, Relationship[Any]] = {}
+        for fld in fields(cls):  # type: ignore[arg-type]
+            if (val := cls._get_relationship_for_field(fld)) is not None:
+                relationships[fld.name] = val
+        return relationships
 
     @classmethod
     def create_table(cls, bind: Bind, *, check: bool = False) -> None:
