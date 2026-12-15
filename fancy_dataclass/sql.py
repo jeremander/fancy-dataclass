@@ -320,6 +320,8 @@ class SQLDataclass(DataclassMixin):
         if (settings.sql_relationship is False) or settings.sql_exclude:
             # skip fields which are not relationships or whose 'sql_exclude' setting is True
             return None
+        # TODO: this evaluates eagerly, causing problems for cyclic references which are not stringized,
+        # but perhaps we can defer evaluation further?
         tp = _dataclass_field_type_cached(cls, fld.name)  # type: ignore[arg-type]
         tp = _get_base_type_for_field_type(tp)
         if isinstance(tp, ForwardRef):

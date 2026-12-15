@@ -510,7 +510,7 @@ def dataclass_field_type(cls: DataclassType, name: str) -> TypeLike:
     field_type = annotations[name]
     if isinstance(field_type, str):
         return cast(type, _strip_annotated_type(eval_type_str(field_type)))
-    return cast(type, annotations[name])
+    return cast(type, field_type)
 
 @cache
 def _dataclass_field_type_cached(cls: DataclassType, name: str) -> TypeLike:

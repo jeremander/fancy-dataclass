@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from collections.abc import Callable, Iterator
 from contextlib import nullcontext
 from dataclasses import dataclass, field
@@ -15,8 +17,8 @@ from sqlalchemy import (
     JSON,
     Column,
     DateTime,
-    Double,
     Engine,
+    Float,
     Integer,
     PickleType,
     String,
@@ -163,7 +165,7 @@ def test_sql_registry_class_attribute() -> None:
 EXAMPLE_COLS = [
     ('_id', Integer),
     ('a', Integer),
-    ('b', Double),
+    ('b', Float),
     ('c', String),
     ('d', DateTime),
     ('e', PickleType),
@@ -731,10 +733,10 @@ class TestRelationship:
         match (string_annotation, optional):
             case (True, True):
                 class _Child(ChildBase, SQLDataclass, sql_registry=registry):
-                    parent: Optional['Parent'] = field(init=False, metadata=metadata)
+                    parent: Optional['Parent'] = field(init=False, metadata=metadata)  # noqa: UP037
             case (True, False):
                 class _Child(ChildBase, SQLDataclass, sql_registry=registry):
-                    parent: 'Parent' = field(init=False, metadata=metadata)
+                    parent: 'Parent' = field(init=False, metadata=metadata)  # noqa: UP037
             case (False, True):
                 class _Child(ChildBase, SQLDataclass, sql_registry=registry):
                     parent: Optional[Parent] = field(init=False, metadata=metadata)
@@ -766,5 +768,37 @@ class TestRelationship:
         session.commit()
         assert list(session.query(Child).all()) == children + [child]
 
-# TODO: bidirectional relationship with back_populates
+    def test_many_to_one_back_populates(self, sqlite_engine: Engine, session: Session) -> None:
+        """Tests a bidirectional many-to-one relationship which uses back_populates."""
+        registry = sqlalchemy.orm.registry()
+        @dataclass
+        class Child(SQLDataclass, sql_registry=registry):
+            _id: int = field(metadata={'sql_primary_key': True})
+            parent_id: int = field(metadata={'sql_foreign_keys': ['Parent._id']})
+            # NOTE: must use stringized annotation here since evaluation is eager
+            parent: 'Parent' = field(  # noqa: UP037
+                init=False,
+                metadata={'sql_relationship': relationship(back_populates='children')},
+            )
+        @dataclass
+        class Parent(SQLDataclass, sql_registry=registry):
+            _id: int = field(metadata={'sql_primary_key': True})
+            children: list[Child] = field(
+                init=False,
+                metadata={'sql_relationship': relationship('Child', back_populates='parent')},
+            )
+        create_all_tables(sqlite_engine, registry)
+        parent = Parent(_id=0)
+        assert parent.children == []
+        session.add(parent)
+        session.commit()
+        assert parent.children == []
+        children = [Child(_id=0, parent_id=0), Child(_id=1, parent_id=0)]
+        assert all(child.parent is None for child in children)
+        assert parent.children == []
+        session.add_all(children)
+        session.commit()
+        assert all(child.parent is parent for child in children)
+        assert parent.children == children
+
 # TODO: symmetric many-to-many
