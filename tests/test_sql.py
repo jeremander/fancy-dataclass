@@ -800,5 +800,45 @@ class TestRelationship:
         session.commit()
         assert all(child.parent is parent for child in children)
         assert parent.children == children
+        # adding duplicate child does nothing
+        session.add(children[0])
+        session.commit()
+        assert len(session.query(Child).all()) == 2
+        assert parent.children == children
 
-# TODO: symmetric many-to-many
+    def test_homogeneous_many_to_many(self, sqlite_engine: Engine, session: Session) -> None:
+        """Tests a homogeneous many-to-many relationship."""
+        registry = sqlalchemy.orm.registry()
+        @dataclass
+        class Friendship(SQLDataclass, sql_registry=registry):
+            person_id: int = field(metadata={'sql_primary_key': True, 'sql_foreign_keys': ['Person._id']})
+            friend_id: int = field(metadata={'sql_primary_key': True, 'sql_foreign_keys': ['Person._id']})
+        @dataclass
+        class Person(SQLDataclass, sql_registry=registry):
+            _id: int = field(metadata={'sql_primary_key': True})
+            friends: list['Person'] = field(  # noqa: UP037
+                init=False,
+                metadata={
+                    'sql_relationship': relationship(
+                        secondary=Friendship.__table__,
+                        primaryjoin='Person._id == Friendship.person_id',
+                        secondaryjoin='Person._id == Friendship.friend_id',
+                    )
+                },
+            )
+        create_all_tables(sqlite_engine, registry)
+        persons = [Person(_id=i) for i in range(3)]
+        session.add_all(persons)
+        session.commit()
+        def _add_friendship(id1: int, id2: int) -> None:
+            session.add_all([Friendship(id1, id2), Friendship(id2, id1)])
+            session.commit()
+        _add_friendship(0, 1)
+        _add_friendship(0, 2)
+        assert persons[0].friends == persons[1:]
+        assert persons[1].friends == [persons[0]]
+        assert persons[2].friends == [persons[0]]
+        _add_friendship(1, 2)
+        assert persons[0].friends == persons[1:]
+        assert persons[1].friends == [persons[0], persons[2]]
+        assert persons[2].friends == [persons[0], persons[1]]
