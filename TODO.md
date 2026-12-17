@@ -5,7 +5,6 @@
 ## v0.13.0
 
 - `SQLDataclass`
-  - Full test coverage
   - Fully update docs
     - No more `register`
     - Primary key (default `_id`)

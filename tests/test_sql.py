@@ -40,6 +40,7 @@ from fancy_dataclass.sql import (
     DEFAULT_REGISTRY,
     SQLDataclass,
     SQLDataclassFieldSettings,
+    _get_tables_for_registry,
     create_all_tables,
     drop_all_tables,
 )
@@ -550,6 +551,24 @@ class TestPrimaryKey:
 
 class TestTables:
     """Tests for creation and deletion of tables."""
+
+    def test_get_tables_for_registry(self) -> None:
+        """Tests the _get_tables_for_registry helper."""
+        registry = sqlalchemy.orm.registry()
+        assert _get_tables_for_registry(registry, None) is None
+        assert _get_tables_for_registry(registry, []) == []
+        with pytest.raises(ValueError, match="table 'fake' does not exist in registry"):
+            _ = _get_tables_for_registry(registry, ['fake'])
+        with pytest.raises(TypeError, match="invalid table type 'int'"):
+            _ = _get_tables_for_registry(registry, [0])  # type: ignore[list-item]
+        @dataclass
+        class DC(SQLDataclass, sql_registry=registry):
+            ...
+        assert isinstance(DC.__table__, Table)
+        assert _get_tables_for_registry(registry, [DC.__table__]) == [DC.__table__]
+        assert _get_tables_for_registry(registry, [DC]) == [DC.__table__]
+        DC.__table__ = None
+        assert _get_tables_for_registry(registry, [DC]) == []
 
     @pytest.mark.parametrize('check', [False, True])
     def test_create_table(self, sqlite_engine: Engine, check: bool) -> None:

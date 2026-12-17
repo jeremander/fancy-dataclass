@@ -418,7 +418,7 @@ def _get_tables_for_registry(
         elif isinstance(obj, Table):
             table = obj
         else:
-            raise TypeError(f'invalid table type {type(obj).__name__}')
+            raise TypeError(f'invalid table type {type(obj).__name__!r}')
         table_list.append(table)
     return table_list
 
