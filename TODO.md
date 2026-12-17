@@ -5,8 +5,6 @@
 ## v0.13.0
 
 - `SQLDataclass`
-  - Support relationships
-    - Collection types (set, tuple, sequence?)
   - Full test coverage
   - Fully update docs
     - No more `register`

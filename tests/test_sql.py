@@ -36,7 +36,13 @@ from sqlalchemy.pool import ConnectionPoolEntry
 import sqlalchemy.sql.sqltypes
 from typing_extensions import Doc
 
-from fancy_dataclass.sql import DEFAULT_REGISTRY, SQLDataclass, create_all_tables, drop_all_tables
+from fancy_dataclass.sql import (
+    DEFAULT_REGISTRY,
+    SQLDataclass,
+    SQLDataclassFieldSettings,
+    create_all_tables,
+    drop_all_tables,
+)
 from fancy_dataclass.utils import TypeLike
 
 
@@ -160,10 +166,34 @@ def session(sqlite_engine: Engine) -> Iterator[Session]:
 # TESTS #
 #########
 
-def test_sql_registry_class_attribute() -> None:
-    """Tests the sql_registry class attribute."""
-    assert Example._sql_dataclass_settings().sql_registry is DEFAULT_REGISTRY
-    assert Example.sql_registry is DEFAULT_REGISTRY
+def _test_sql_round_trip(obj: Any, session: Session) -> None:
+    """Tests adding a SQLDataclass object as a row to the database, then loading it back."""
+    session.add(obj)
+    session.commit()
+    with warnings.catch_warnings():
+        # sqlalchemy may warn about floating-point error; just ignore this
+        warnings.simplefilter('ignore')
+        obj2 = session.query(type(obj)).one()
+    assert obj == obj2
+    assert set(obj.get_columns()).issubset(set(get_column_names(type(obj))))
+
+def test_frozen_dataclass_invalid() -> None:
+    """Tests that we cannot even declare a frozen dataclass that is a subclass of SQLDataclass."""
+    with pytest.raises(TypeError, match='cannot make dataclass with frozen=True when inheriting from SQLDataclass'):
+        @dataclass(frozen=True)
+        class DCFrozen(SQLDataclass):
+            ...
+
+def test_duplicate_class_name() -> None:
+    """Tests that creating two SQLDataclass subclasses with the same name results in an error."""
+    @dataclass
+    class DCDuplicate(SQLDataclass):
+        ...
+    with pytest.raises(SQLAlchemyError, match="Table 'DCDuplicate' is already defined"):
+        @dataclass
+        class DCDuplicate(SQLDataclass):
+            ...
+
 
 EXAMPLE_COLS = [
     ('_id', Integer),
@@ -176,518 +206,539 @@ EXAMPLE_COLS = [
     ('g', PickleType)
 ]
 
-@pytest.mark.parametrize(['cls', 'columns'], [
-    (Example, EXAMPLE_COLS),
-    (ExampleWithExtra, [('h', Integer)] + EXAMPLE_COLS[1:] + [('i', String)]),
-    (Container, EXAMPLE_COLS + [('tag', String)]),
-    (MetaFields, [('_id', Integer), ('a', Integer), ('b', String), ('c', JSON)]),
-])
-def test_schema(cls: type, columns: list[tuple[str, type]]) -> None:
-    """Tests the column types of various SQLDataclasses."""
-    actual_columns = [(col.name, col.type) for col in cls.__table__.columns]  # type: ignore[attr-defined]
-    assert len(actual_columns) == len(columns)
-    for ((name1, tp1), (name2, tp2)) in zip(actual_columns, columns, strict=True):
-        assert name1 == name2
-        assert isinstance(tp1, tp2)
 
-def _test_sql_round_trip(obj: Any, session: Session) -> None:
-    """Tests adding a SQLDataclass object as a row to the database, then loading it back."""
-    session.add(obj)
-    session.commit()
-    with warnings.catch_warnings():
-        # sqlalchemy may warn about floating-point error; just ignore this
-        warnings.simplefilter('ignore')
-        obj2 = session.query(type(obj)).one()
-    assert obj == obj2
-    assert set(obj.get_columns()).issubset(set(get_column_names(type(obj))))
+class TestExample:
+    """Tests some example SQLDataclass subclasses."""
 
-def test_example(sqlite_engine: Engine, session: Session) -> None:
-    """Tests a SQLDataclass with various fields."""
-    ex = Example(3, 4.7, 'abc', datetime.now(), np.ones(5), {'a': 1, 'b': 2}, Obj())
-    _test_sql_round_trip(ex, session)
-    with sqlite_engine.connect() as conn:
-        tup = next(iter(conn.execute(text('SELECT * FROM Example'))))
-        assert len(tup) == 8
-        assert tup[0] == 1
-        assert tup[1:4] == (3, 4.7, 'abc')
-        # unpickling the raw bytes in the DB produces the original object
-        obj = pickle.loads(tup[-1])
-        assert obj == ex.g
-        with pytest.raises(StopIteration):  # nonexistent table
-            _ = next(iter(conn.execute(text('SELECT * FROM ExampleWithExtra'))))
+    @pytest.mark.parametrize(['cls', 'columns'], [
+        (Example, EXAMPLE_COLS),
+        (ExampleWithExtra, [('h', Integer)] + EXAMPLE_COLS[1:] + [('i', String)]),
+        (Container, EXAMPLE_COLS + [('tag', String)]),
+        (MetaFields, [('_id', Integer), ('a', Integer), ('b', String), ('c', JSON)]),
+    ])
+    def test_schema(self, cls: type, columns: list[tuple[str, type]]) -> None:
+        """Tests the column types of various SQLDataclasses."""
+        actual_columns = [(col.name, col.type) for col in cls.__table__.columns]  # type: ignore[attr-defined]
+        assert len(actual_columns) == len(columns)
+        for ((name1, tp1), (name2, tp2)) in zip(actual_columns, columns, strict=True):
+            assert name1 == name2
+            assert isinstance(tp1, tp2)
 
-def test_example_with_extra(sqlite_engine: Engine, session: Session) -> None:
-    """Tests a SQLDataclass with extra columns defined in the class settings."""
-    ex = ExampleWithExtra(3, 4.7, 'abc', datetime.now(), np.ones(5), {'a': 1, 'b': 2}, Obj())
-    _test_sql_round_trip(ex, session)
-    with sqlite_engine.connect() as conn:
-        tup = next(iter(conn.execute(text('SELECT * FROM ExampleWithExtra'))))
-        assert len(tup) == 9
-        assert tup[0] == 1
-        assert tup[1:4] == (3, 4.7, 'abc')
-        assert tup[-1] is None
+    def test_example(self, sqlite_engine: Engine, session: Session) -> None:
+        """Tests a SQLDataclass with various fields."""
+        ex = Example(3, 4.7, 'abc', datetime.now(), np.ones(5), {'a': 1, 'b': 2}, Obj())
+        _test_sql_round_trip(ex, session)
+        with sqlite_engine.connect() as conn:
+            tup = next(iter(conn.execute(text('SELECT * FROM Example'))))
+            assert len(tup) == 8
+            assert tup[0] == 1
+            assert tup[1:4] == (3, 4.7, 'abc')
+            # unpickling the raw bytes in the DB produces the original object
+            obj = pickle.loads(tup[-1])
+            assert obj == ex.g
+            with pytest.raises(StopIteration):  # nonexistent table
+                _ = next(iter(conn.execute(text('SELECT * FROM ExampleWithExtra'))))
 
-def test_container(session: Session) -> None:
-    """Tests a container SQLDataclass which wraps another."""
-    ex = Example(3, 4.7, 'abc', datetime.now(), np.ones(5), {'a': 1, 'b': 2}, Obj())
-    container = Container(ex)
-    _test_sql_round_trip(container, session)
+    def test_example_with_extra(self, sqlite_engine: Engine, session: Session) -> None:
+        """Tests a SQLDataclass with extra columns defined in the class settings."""
+        ex = ExampleWithExtra(3, 4.7, 'abc', datetime.now(), np.ones(5), {'a': 1, 'b': 2}, Obj())
+        _test_sql_round_trip(ex, session)
+        with sqlite_engine.connect() as conn:
+            tup = next(iter(conn.execute(text('SELECT * FROM ExampleWithExtra'))))
+            assert len(tup) == 9
+            assert tup[0] == 1
+            assert tup[1:4] == (3, 4.7, 'abc')
+            assert tup[-1] is None
 
-def test_frozen_dataclass_invalid() -> None:
-    """Tests that we cannot even declare a frozen dataclass that is a subclass of SQLDataclass."""
-    with pytest.raises(TypeError, match='cannot make dataclass with frozen=True when inheriting from SQLDataclass'):
-        @dataclass(frozen=True)
-        class DCFrozen(SQLDataclass):
+    def test_container(self, session: Session) -> None:
+        """Tests a container SQLDataclass which wraps another."""
+        ex = Example(3, 4.7, 'abc', datetime.now(), np.ones(5), {'a': 1, 'b': 2}, Obj())
+        container = Container(ex)
+        _test_sql_round_trip(container, session)
+
+
+class TestFieldTypes:
+    """Tests various field types for SQLDataclass."""
+
+    def test_annotated_type(self) -> None:
+        """Tests an Annotated field."""
+        @dataclass
+        class DCAnnotated(SQLDataclass):
+            x: Annotated[int, Doc('x')]
+        cols = DCAnnotated.get_columns()
+        assert list(cols) == ['x']
+        col = cols['x']
+        assert col.name == 'x'
+        assert type(col.type) is Integer
+
+    def test_literal_type(self) -> None:
+        """Tests a Literal field type."""
+        # string options
+        @dataclass
+        class DCLit1(SQLDataclass):
+            x: Literal['a', 'b']
+        cols = DCLit1.get_columns()
+        assert list(cols) == ['x']
+        col = cols['x']
+        assert col.name == 'x'
+        assert type(col.type) is sqlalchemy.sql.sqltypes.Enum
+        assert col.type.enums == ['a', 'b']
+        # int options (not supported by sqlalchemy by default)
+        with pytest.raises(SQLAlchemyError, match="Can't create string-based Enum datatype from non-string values"):
+            @dataclass
+            class DCLit2(SQLDataclass):
+                x: Literal[1, 2]
+        # mixed types (also not supported)
+        with pytest.raises(SQLAlchemyError, match="Can't create string-based Enum datatype from non-string values"):
+            @dataclass
+            class DCLit3(SQLDataclass):
+                x: Literal['a', 1]
+
+
+class TestClassSettings:
+    """Tests for SQLDataclassSettings."""
+
+    def test_sql_registry_class_attribute(self) -> None:
+        """Tests the sql_registry class attribute."""
+        assert Example._sql_dataclass_settings().sql_registry is DEFAULT_REGISTRY
+        assert Example.sql_registry is DEFAULT_REGISTRY
+
+    def test_sql_table_name(self, sqlite_engine: Engine) -> None:
+        """Tests the sql_table_name class setting."""
+        table_name = 'custom-table-name'
+        @dataclass
+        class DCTableName(SQLDataclass, sql_table_name=table_name):
             ...
-
-def test_annotated_type() -> None:
-    """Tests an Annotated field."""
-    @dataclass
-    class DCAnnotated(SQLDataclass):
-        x: Annotated[int, Doc('x')]
-    cols = DCAnnotated.get_columns()
-    assert list(cols) == ['x']
-    col = cols['x']
-    assert col.name == 'x'
-    assert type(col.type) is Integer
-
-def test_literal_type() -> None:
-    """Tests a Literal field type."""
-    # string options
-    @dataclass
-    class DCLit1(SQLDataclass):
-        x: Literal['a', 'b']
-    cols = DCLit1.get_columns()
-    assert list(cols) == ['x']
-    col = cols['x']
-    assert col.name == 'x'
-    assert type(col.type) is sqlalchemy.sql.sqltypes.Enum
-    assert col.type.enums == ['a', 'b']
-    # int options (not supported by sqlalchemy by default)
-    with pytest.raises(SQLAlchemyError, match="Can't create string-based Enum datatype from non-string values"):
-        @dataclass
-        class DCLit2(SQLDataclass):
-            x: Literal[1, 2]
-    # mixed types (also not supported)
-    with pytest.raises(SQLAlchemyError, match="Can't create string-based Enum datatype from non-string values"):
-        @dataclass
-        class DCLit3(SQLDataclass):
-            x: Literal['a', 1]
-
-def test_duplicate_class_name() -> None:
-    """Tests that creating two SQLDataclass subclasses with the same name results in an error."""
-    @dataclass
-    class DCDuplicate(SQLDataclass):
-        ...
-    with pytest.raises(SQLAlchemyError, match="Table 'DCDuplicate' is already defined"):
-        @dataclass
-        class DCDuplicate(SQLDataclass):
-            ...
-
-def test_sql_table_name(sqlite_engine: Engine) -> None:
-    """Tests the sql_table_name class setting."""
-    table_name = 'custom-table-name'
-    @dataclass
-    class DCTableName(SQLDataclass, sql_table_name=table_name):
-        ...
-    table = DCTableName.__table__
-    assert isinstance(table, Table)
-    assert table.name == table_name
-    assert not table_exists(sqlite_engine, table_name)
-    assert not table_exists(sqlite_engine, 'DCTableName')
-    DCTableName.create_table(sqlite_engine)
-    assert table_exists(sqlite_engine, table_name)
-    assert not table_exists(sqlite_engine, 'DCTableName')
-
-def test_sql_table_args() -> None:
-    """Tests the sql_table_args class setting."""
-    def _check_table(cls: type[SQLDataclass]) -> Table:
-        table = cls.__table__
+        table = DCTableName.__table__
         assert isinstance(table, Table)
-        assert table.name == cls.__name__
-        return table
-    comment = 'abc'
-    info = {'key': 'val'}
-    # dict of kwargs
-    @dataclass
-    class DCTableArgs1(SQLDataclass, sql_table_args={'info': info, 'comment': comment}):
-        ...
-    table = _check_table(DCTableArgs1)
-    assert table.info == info
-    assert table.comment == comment
-    # tuple of positional args
-    @dataclass
-    class DCTableArgs2(SQLDataclass, sql_table_args=(UniqueConstraint('a'), UniqueConstraint('b'))):
-        a: int
-        b: int
-    table = _check_table(DCTableArgs2)
-    assert sum(isinstance(cons, UniqueConstraint) for cons in table.constraints) == 2
-    # tuple of args where the last one is a dict of kwargs and the rest are positional
-    @dataclass
-    class DCTableArgs3(
-        SQLDataclass,
-        sql_table_args=(UniqueConstraint('a'), UniqueConstraint('b'), {'info': info, 'comment': comment})
-    ):
-        a: int
-        b: int
-    table = _check_table(DCTableArgs3)
-    assert sum(isinstance(cons, UniqueConstraint) for cons in table.constraints) == 2
-    assert table.info == info
-    assert table.comment == comment
-    # invalid UniqueConstraint
-    with pytest.raises(SQLAlchemyError, match="no column named 'a' is present"):
+        assert table.name == table_name
+        assert not table_exists(sqlite_engine, table_name)
+        assert not table_exists(sqlite_engine, 'DCTableName')
+        DCTableName.create_table(sqlite_engine)
+        assert table_exists(sqlite_engine, table_name)
+        assert not table_exists(sqlite_engine, 'DCTableName')
+
+    def test_sql_table_args(self) -> None:
+        """Tests the sql_table_args class setting."""
+        def _check_table(cls: type[SQLDataclass]) -> Table:
+            table = cls.__table__
+            assert isinstance(table, Table)
+            assert table.name == cls.__name__
+            return table
+        comment = 'abc'
+        info = {'key': 'val'}
+        # dict of kwargs
         @dataclass
-        class DCTableArgs4(SQLDataclass, sql_table_args=(UniqueConstraint('a'),)):
+        class DCTableArgs1(SQLDataclass, sql_table_args={'info': info, 'comment': comment}):
+            ...
+        table = _check_table(DCTableArgs1)
+        assert table.info == info
+        assert table.comment == comment
+        # tuple of positional args
+        @dataclass
+        class DCTableArgs2(SQLDataclass, sql_table_args=(UniqueConstraint('a'), UniqueConstraint('b'))):
+            a: int
             b: int
-
-def test_sql_column_name(sqlite_engine: Engine, session: Session) -> None:
-    """Tests the sql_column_type field setting."""
-    # test valid column renaming
-    @dataclass
-    class DCCustomColName(SQLDataclass):
-        x: int = field(metadata={'sql_column_name': 'y'})
-    assert get_column_names(DCCustomColName) == ['_id', 'y']
-    assert list(DCCustomColName.get_columns()) == ['y']
-    obj = DCCustomColName(x=1)
-    DCCustomColName.create_table(sqlite_engine)
-    _test_sql_round_trip(obj, session)
-    # test name conflicts
-    with pytest.raises(ValueError, match="duplicate column name 'val'"):
+        table = _check_table(DCTableArgs2)
+        assert sum(isinstance(cons, UniqueConstraint) for cons in table.constraints) == 2
+        # tuple of args where the last one is a dict of kwargs and the rest are positional
         @dataclass
-        class DCConflictingCol1(SQLDataclass):
-            val1: int = field(metadata={'sql_column_name': 'val'})
-            val2: int = field(metadata={'sql_column_name': 'val'})
-    with pytest.raises(ValueError, match="duplicate column name 'val'"):
+        class DCTableArgs3(
+            SQLDataclass,
+            sql_table_args=(UniqueConstraint('a'), UniqueConstraint('b'), {'info': info, 'comment': comment})
+        ):
+            a: int
+            b: int
+        table = _check_table(DCTableArgs3)
+        assert sum(isinstance(cons, UniqueConstraint) for cons in table.constraints) == 2
+        assert table.info == info
+        assert table.comment == comment
+        # invalid UniqueConstraint
+        with pytest.raises(SQLAlchemyError, match="no column named 'a' is present"):
+            @dataclass
+            class DCTableArgs4(SQLDataclass, sql_table_args=(UniqueConstraint('a'),)):
+                b: int
+
+    def test_sql_registry_none(self, sqlite_engine: Engine) -> None:
+        """Tests the behavior of sql_registry=None."""
         @dataclass
-        class DCConflictingCol2(SQLDataclass):
-            val: int
-            val2: int = field(metadata={'sql_column_name': 'val'})
-
-def test_sql_column_type(sqlite_engine: Engine, session: Session) -> None:
-    """Tests the sql_column_type field setting."""
-    obj = MetaFields(1, 'a', {'key': [0, 'val', {}]})
-    _test_sql_round_trip(obj, session)
-    with sqlite_engine.connect() as conn:
-        rows = list(conn.execute(text('SELECT * FROM MetaFields')))
-    assert rows == [(1, 1, 'a', '{"key": [0, "val", {}]}')]
-    objs = session.execute(select(MetaFields)).scalars().all()
-    assert objs == [obj]
-
-def test_sql_exclude(sqlite_engine: Engine, session: Session) -> None:
-    """Tests setting sql_exclude field setting to True."""
-    cols = ExampleExclude.get_columns()
-    assert list(cols) == ['x']
-    for y in range(5):
-        obj = ExampleExclude(1, y)
-        session.add(obj)
-    session.commit()
-    # _test_sql_round_trip(obj, session)
-    with sqlite_engine.connect() as conn:
-        rows = list(conn.execute(text('SELECT * FROM ExampleExclude')))
-    assert rows == [(i + 1, 1) for i in range(5)]
-    results = session.query(type(obj)).all()
-    assert len(results) == 5
-    result = results[0]
-    assert result.x == 1
-    assert not hasattr(result, 'y')
-
-@pytest.mark.parametrize('autoincrement', [None, 'auto', False, True])
-@pytest.mark.filterwarnings('ignore:.*Primary key.*')
-def test_autoincrement(sqlite_engine: Engine, autoincrement: Optional[str | bool]) -> None:
-    """Tests auto-incrementing behavior of a primary key field."""
-    metadata: dict[str, Any] = {'sql_primary_key': True}
-    if autoincrement is not None:
-        metadata['sql_column_kwargs'] = {'autoincrement': autoincrement}
-    SessionLocal = sessionmaker(bind=sqlite_engine)
-    does_autoincrement = autoincrement is not False
-    @dataclass
-    class DC(SQLDataclass, sql_registry=sqlalchemy.orm.registry()):
-        x: Optional[int] = field(default=None, metadata=metadata)
-    DC.create_table(sqlite_engine)
-    with SessionLocal() as session:
-        obj1 = DC()
-        assert obj1.x is None
-        session.add(obj1)
-        assert obj1.x is None
-        if does_autoincrement:
-            session.commit()
-            # NOTE: object has mutated
-            assert obj1.x == 1
-            assert session.query(DC).one() == obj1
-        else:
-            # cannot set None as the primary key value without auto-incrementing
-            with pytest.raises(SQLAlchemyError, match='Instance .* has a NULL identity key'):
-                session.commit()
-            session.rollback()
-            assert obj1.x is None
-        obj2 = DC(x=123)
-        session.add(obj2)
-        session.commit()
-        objs = list(session.query(DC).all())
-        assert objs[-1] == obj2
-
-def test_primary_key_ordering() -> None:
-    """Tests the reordering of columns to put the primary keys first."""
-    def _check_columns(cls: type[SQLDataclass], col_is_pk: dict[str, bool]) -> None:
-        assert isinstance(cls.__table__, Table)
-        assert {column.name : column.primary_key for column in cls.__table__.columns} == col_is_pk
-    @dataclass
-    class DCPkReorder1(SQLDataclass):
-        a: int
-        b: int = field(metadata={'sql_primary_key': True})
-    _check_columns(DCPkReorder1, {'b': True, 'a': False})
-    @dataclass
-    class DCPkReorder2(SQLDataclass):
-        a: str = field(metadata={'sql_primary_key': True})
-        b: int
-        c: int = field(metadata={'sql_primary_key': True})
-    _check_columns(DCPkReorder2, {'a': True, 'c': True, 'b': False})
-
-def test_auto_primary_key() -> None:
-    """Tests the automatic generation of a primary key column when none is specified explicitly."""
-    @dataclass
-    class DCAutoPK(SQLDataclass):
-        x: int
-    assert get_column_names(DCAutoPK) == ['_id', 'x']
-    with pytest.raises(ValueError, match="no primary key found for 'DCAutoPKNone'"):
-        @dataclass
-        class DCAutoPKNone(SQLDataclass, sql_auto_primary_key=None):
+        class DCNoRegistry(SQLDataclass, sql_registry=None):
             x: int
-    with pytest.raises(
-        ValueError,
-        match=(
-            "no primary key found for 'DCAutoPKCollision', and could not generate automatic primary key column with "
-            "name '_id' since this column already exists"
-        )
-    ):
+        cls = DCNoRegistry
+        assert cls.__table__ is None
+        assert 'DCNoRegistry' not in DEFAULT_REGISTRY.metadata.tables
+        columns = DCNoRegistry.get_columns()
+        assert list(columns) == ['x']
+        assert isinstance(columns['x'], Column)
+        check_tables_exist(sqlite_engine, {'DCNoRegistry': False})
+        with pytest.raises(ValueError, match='no table has been mapped for DCNoRegistry'):
+            DCNoRegistry.create_table(sqlite_engine)
+        check_tables_exist(sqlite_engine, {'DCNoRegistry': False})
+        with pytest.raises(ValueError, match='no table has been mapped for DCNoRegistry'):
+            DCNoRegistry.drop_table(sqlite_engine)
+        check_tables_exist(sqlite_engine, {'DCNoRegistry': False})
+
+    def test_no_register_parent_class(self, sqlite_engine: Engine) -> None:
+        """Tests two ways of registering a child class but not its parent class."""
+        registry1 = sqlalchemy.orm.registry()
         @dataclass
-        class DCAutoPKCollision(SQLDataclass):
+        class Parent1:
+            key: int = field(metadata={'sql_primary_key': True})
+        @dataclass
+        class Child1(SQLDataclass, sql_registry=registry1):
+            x: int
+        assert list(registry1.metadata.tables) == ['Child1']
+        assert set(DEFAULT_REGISTRY.metadata.tables).isdisjoint({'Parent1', 'Child1'})
+        create_all_tables(sqlite_engine, registry1)
+        check_tables_exist(sqlite_engine, {'Parent1': False, 'Child1': True})
+        drop_all_tables(sqlite_engine, registry1)
+        check_tables_exist(sqlite_engine, {'Parent1': False, 'Child1': False})
+        registry2 = sqlalchemy.orm.registry()
+        @dataclass
+        class Parent2(SQLDataclass, sql_registry=None):
+            key: int = field(metadata={'sql_primary_key': True})
+        @dataclass
+        class Child2(SQLDataclass, sql_registry=registry2):
+            x: int
+        assert list(registry2.metadata.tables) == ['Child2']
+        assert set(DEFAULT_REGISTRY.metadata.tables).isdisjoint({'Parent2', 'Child2'})
+
+
+class TestFieldSettings:
+    """Tests for SQLDataclassFieldSettings."""
+
+    def test_sql_column_name(self, sqlite_engine: Engine, session: Session) -> None:
+        """Tests the sql_column_type field setting."""
+        # test valid column renaming
+        @dataclass
+        class DCCustomColName(SQLDataclass):
+            x: int = field(metadata={'sql_column_name': 'y'})
+        assert get_column_names(DCCustomColName) == ['_id', 'y']
+        assert list(DCCustomColName.get_columns()) == ['y']
+        obj = DCCustomColName(x=1)
+        DCCustomColName.create_table(sqlite_engine)
+        _test_sql_round_trip(obj, session)
+        # test name conflicts
+        with pytest.raises(ValueError, match="duplicate column name 'val'"):
+            @dataclass
+            class DCConflictingCol1(SQLDataclass):
+                val1: int = field(metadata={'sql_column_name': 'val'})
+                val2: int = field(metadata={'sql_column_name': 'val'})
+        with pytest.raises(ValueError, match="duplicate column name 'val'"):
+            @dataclass
+            class DCConflictingCol2(SQLDataclass):
+                val: int
+                val2: int = field(metadata={'sql_column_name': 'val'})
+
+    def test_sql_column_type(self, sqlite_engine: Engine, session: Session) -> None:
+        """Tests the sql_column_type field setting."""
+        obj = MetaFields(1, 'a', {'key': [0, 'val', {}]})
+        _test_sql_round_trip(obj, session)
+        with sqlite_engine.connect() as conn:
+            rows = list(conn.execute(text('SELECT * FROM MetaFields')))
+        assert rows == [(1, 1, 'a', '{"key": [0, "val", {}]}')]
+        objs = session.execute(select(MetaFields)).scalars().all()
+        assert objs == [obj]
+
+    def test_sql_exclude(self, sqlite_engine: Engine, session: Session) -> None:
+        """Tests setting sql_exclude field setting to True."""
+        cols = ExampleExclude.get_columns()
+        assert list(cols) == ['x']
+        for y in range(5):
+            obj = ExampleExclude(1, y)
+            session.add(obj)
+        session.commit()
+        # _test_sql_round_trip(obj, session)
+        with sqlite_engine.connect() as conn:
+            rows = list(conn.execute(text('SELECT * FROM ExampleExclude')))
+        assert rows == [(i + 1, 1) for i in range(5)]
+        results = session.query(type(obj)).all()
+        assert len(results) == 5
+        result = results[0]
+        assert result.x == 1
+        assert not hasattr(result, 'y')
+
+
+class TestPrimaryKey:
+    """Tests for primary keys."""
+
+    @pytest.mark.parametrize('autoincrement', [None, 'auto', False, True])
+    @pytest.mark.filterwarnings('ignore:.*Primary key.*')
+    def test_autoincrement(self, sqlite_engine: Engine, autoincrement: Optional[str | bool]) -> None:
+        """Tests auto-incrementing behavior of a primary key field."""
+        metadata: dict[str, Any] = {'sql_primary_key': True}
+        if autoincrement is not None:
+            metadata['sql_column_kwargs'] = {'autoincrement': autoincrement}
+        SessionLocal = sessionmaker(bind=sqlite_engine)
+        does_autoincrement = autoincrement is not False
+        @dataclass
+        class DC(SQLDataclass, sql_registry=sqlalchemy.orm.registry()):
+            x: Optional[int] = field(default=None, metadata=metadata)
+        DC.create_table(sqlite_engine)
+        with SessionLocal() as session:
+            obj1 = DC()
+            assert obj1.x is None
+            session.add(obj1)
+            assert obj1.x is None
+            if does_autoincrement:
+                session.commit()
+                # NOTE: object has mutated
+                assert obj1.x == 1
+                assert session.query(DC).one() == obj1
+            else:
+                # cannot set None as the primary key value without auto-incrementing
+                with pytest.raises(SQLAlchemyError, match='Instance .* has a NULL identity key'):
+                    session.commit()
+                session.rollback()
+                assert obj1.x is None
+            obj2 = DC(x=123)
+            session.add(obj2)
+            session.commit()
+            objs = list(session.query(DC).all())
+            assert objs[-1] == obj2
+
+    def test_primary_key_ordering(self) -> None:
+        """Tests the reordering of columns to put the primary keys first."""
+        def _check_columns(cls: type[SQLDataclass], col_is_pk: dict[str, bool]) -> None:
+            assert isinstance(cls.__table__, Table)
+            assert {column.name : column.primary_key for column in cls.__table__.columns} == col_is_pk
+        @dataclass
+        class DCPkReorder1(SQLDataclass):
+            a: int
+            b: int = field(metadata={'sql_primary_key': True})
+        _check_columns(DCPkReorder1, {'b': True, 'a': False})
+        @dataclass
+        class DCPkReorder2(SQLDataclass):
+            a: str = field(metadata={'sql_primary_key': True})
+            b: int
+            c: int = field(metadata={'sql_primary_key': True})
+        _check_columns(DCPkReorder2, {'a': True, 'c': True, 'b': False})
+
+    def test_auto_primary_key(self) -> None:
+        """Tests the automatic generation of a primary key column when none is specified explicitly."""
+        @dataclass
+        class DCAutoPK(SQLDataclass):
+            x: int
+        assert get_column_names(DCAutoPK) == ['_id', 'x']
+        with pytest.raises(ValueError, match="no primary key found for 'DCAutoPKNone'"):
+            @dataclass
+            class DCAutoPKNone(SQLDataclass, sql_auto_primary_key=None):
+                x: int
+        with pytest.raises(
+            ValueError,
+            match=(
+                "no primary key found for 'DCAutoPKCollision', and could not generate automatic primary key column "
+                "with name '_id' since this column already exists"
+            )
+        ):
+            @dataclass
+            class DCAutoPKCollision(SQLDataclass):
+                _id: str
+        @dataclass
+        class DCAutoPKNoCollision(SQLDataclass, sql_auto_primary_key='_key'):
             _id: str
-    @dataclass
-    class DCAutoPKNoCollision(SQLDataclass, sql_auto_primary_key='_key'):
-        _id: str
-    assert get_column_names(DCAutoPKNoCollision) == ['_key', '_id']
-    @dataclass
-    class DCAutoPKIgnored1(SQLDataclass):
-        x: int = field(metadata={'sql_primary_key': True})
-    assert get_column_names(DCAutoPKIgnored1) == ['x']
-    @dataclass
-    class DCAutoPKIgnored2(SQLDataclass):
-        _id: int = field(metadata={'sql_primary_key': True})
-    assert get_column_names(DCAutoPKIgnored2) == ['_id']
+        assert get_column_names(DCAutoPKNoCollision) == ['_key', '_id']
+        @dataclass
+        class DCAutoPKIgnored1(SQLDataclass):
+            x: int = field(metadata={'sql_primary_key': True})
+        assert get_column_names(DCAutoPKIgnored1) == ['x']
+        @dataclass
+        class DCAutoPKIgnored2(SQLDataclass):
+            _id: int = field(metadata={'sql_primary_key': True})
+        assert get_column_names(DCAutoPKIgnored2) == ['_id']
 
-@pytest.mark.parametrize('check', [False, True])
-def test_create_table(sqlite_engine: Engine, check: bool) -> None:
-    """Tests the create_table method."""
-    exists: Callable[[], bool] = lambda: table_exists(sqlite_engine, 'Example')
-    assert not exists()
-    Example.create_table(sqlite_engine, check=check)
-    assert exists()
-    ctx = nullcontext() if check else pytest.raises(SQLAlchemyError, match='table "Example" already exists')
-    with ctx:
+
+class TestTables:
+    """Tests for creation and deletion of tables."""
+
+    @pytest.mark.parametrize('check', [False, True])
+    def test_create_table(self, sqlite_engine: Engine, check: bool) -> None:
+        """Tests the create_table method."""
+        exists: Callable[[], bool] = lambda: table_exists(sqlite_engine, 'Example')
+        assert not exists()
         Example.create_table(sqlite_engine, check=check)
-    assert exists()
+        assert exists()
+        ctx = nullcontext() if check else pytest.raises(SQLAlchemyError, match='table "Example" already exists')
+        with ctx:
+            Example.create_table(sqlite_engine, check=check)
+        assert exists()
 
-@pytest.mark.parametrize('check', [False, True])
-def test_drop_table(sqlite_engine: Engine, check: bool) -> None:
-    """Tests the drop_table method."""
-    exists: Callable[[], bool] = lambda: table_exists(sqlite_engine, 'Example')
-    assert not exists()
-    Example.create_table(sqlite_engine, check=check)
-    assert exists()
-    ctx = nullcontext() if check else pytest.raises(SQLAlchemyError, match='no such table: Example')
-    Example.drop_table(sqlite_engine, check=check)
-    assert not exists()
-    with ctx:
+    @pytest.mark.parametrize('check', [False, True])
+    def test_drop_table(self, sqlite_engine: Engine, check: bool) -> None:
+        """Tests the drop_table method."""
+        exists: Callable[[], bool] = lambda: table_exists(sqlite_engine, 'Example')
+        assert not exists()
+        Example.create_table(sqlite_engine, check=check)
+        assert exists()
+        ctx = nullcontext() if check else pytest.raises(SQLAlchemyError, match='no such table: Example')
         Example.drop_table(sqlite_engine, check=check)
-    assert not exists()
+        assert not exists()
+        with ctx:
+            Example.drop_table(sqlite_engine, check=check)
+        assert not exists()
 
-@pytest.mark.parametrize(['tables', 'check', 'spurious_table', 'resulting_tables'], [
-    (
-        None,
-        True,
-        False,
-        {'Example': True, 'ExampleWithExtra': True},
-    ),
-    (
-        None,
-        False,
-        False,
-        {'Example': True, 'ExampleWithExtra': True},
-    ),
-    (
-        ['Example'],
-        True,
-        False,
-        {'Example': True, 'ExampleWithExtra': False},
-    ),
-    (
-        [Example],
-        True,
-        False,
-        {'Example': True, 'ExampleWithExtra': False},
-    ),
-    (
-        [Example.__table__],
-        True,
-        False,
-        {'Example': True, 'ExampleWithExtra': False},
-    ),
-    (
-        [Example, 'ExampleWithExtra'],
-        True,
-        False,
-        {'Example': True, 'ExampleWithExtra': True},
-    ),
-    (
-        ['Fake'],
-        True,
-        True,
-        {},
-    ),
-    (
-        ['Example', 'Fake'],
-        True,
-        True,
-        {},
-    ),
-])
-def test_create_all_tables(
-    sqlite_engine: Engine,
-    check: bool,
-    tables: Optional[list[Any]],
-    spurious_table: bool,
-    resulting_tables: dict[str, bool],
-) -> None:
-    """Tests the create_all_tables function."""
-    ctx = pytest.raises(ValueError, match="table .* does not exist in registry") if spurious_table else nullcontext()
-    with ctx:
-        create_all_tables(sqlite_engine, DEFAULT_REGISTRY, tables=tables, check=check)
-    check_tables_exist(sqlite_engine, resulting_tables)
-    if spurious_table:
-        return
-    ctx = nullcontext() if check else pytest.raises(SQLAlchemyError, match='table .* already exists')
-    with ctx:
-        create_all_tables(sqlite_engine, DEFAULT_REGISTRY, tables=tables, check=check)
-    check_tables_exist(sqlite_engine, resulting_tables)
+    @pytest.mark.parametrize(['tables', 'check', 'spurious_table', 'resulting_tables'], [
+        (
+            None,
+            True,
+            False,
+            {'Example': True, 'ExampleWithExtra': True},
+        ),
+        (
+            None,
+            False,
+            False,
+            {'Example': True, 'ExampleWithExtra': True},
+        ),
+        (
+            ['Example'],
+            True,
+            False,
+            {'Example': True, 'ExampleWithExtra': False},
+        ),
+        (
+            [Example],
+            True,
+            False,
+            {'Example': True, 'ExampleWithExtra': False},
+        ),
+        (
+            [Example.__table__],
+            True,
+            False,
+            {'Example': True, 'ExampleWithExtra': False},
+        ),
+        (
+            [Example, 'ExampleWithExtra'],
+            True,
+            False,
+            {'Example': True, 'ExampleWithExtra': True},
+        ),
+        (
+            ['Fake'],
+            True,
+            True,
+            {},
+        ),
+        (
+            ['Example', 'Fake'],
+            True,
+            True,
+            {},
+        ),
+    ])
+    def test_create_all_tables(
+        self,
+        sqlite_engine: Engine,
+        check: bool,
+        tables: Optional[list[Any]],
+        spurious_table: bool,
+        resulting_tables: dict[str, bool],
+    ) -> None:
+        """Tests the create_all_tables function."""
+        ctx = (
+            pytest.raises(ValueError, match="table .* does not exist in registry")
+            if spurious_table
+            else nullcontext()
+        )
+        with ctx:
+            create_all_tables(sqlite_engine, DEFAULT_REGISTRY, tables=tables, check=check)
+        check_tables_exist(sqlite_engine, resulting_tables)
+        if spurious_table:
+            return
+        ctx = nullcontext() if check else pytest.raises(SQLAlchemyError, match='table .* already exists')
+        with ctx:
+            create_all_tables(sqlite_engine, DEFAULT_REGISTRY, tables=tables, check=check)
+        check_tables_exist(sqlite_engine, resulting_tables)
 
-@pytest.mark.parametrize(['tables', 'check', 'spurious_table', 'resulting_tables'], [
-    (
-        None,
-        True,
-        False,
-        {'Example': False, 'ExampleWithExtra': False},
-    ),
-    (
-        None,
-        False,
-        False,
-        {'Example': False, 'ExampleWithExtra': False},
-    ),
-    (
-        ['Example'],
-        True,
-        False,
-        {'Example': False, 'ExampleWithExtra': True},
-    ),
-    (
-        [Example],
-        True,
-        False,
-        {'Example': False, 'ExampleWithExtra': True},
-    ),
-    (
-        [Example.__table__],
-        True,
-        False,
-        {'Example': False, 'ExampleWithExtra': True},
-    ),
-    (
-        [Example, 'ExampleWithExtra'],
-        True,
-        False,
-        {'Example': False, 'ExampleWithExtra': False},
-    ),
-    (
-        ['Fake'],
-        True,
-        True,
-        {'Example': True, 'ExampleWithExtra': True},
-    ),
-    (
-        ['Example', 'Fake'],
-        True,
-        True,
-        {'Example': True, 'ExampleWithExtra': True},
-    ),
-])
-def test_drop_all_tables(
-    sqlite_engine: Engine,
-    tables: Optional[list[Any]],
-    check: bool,
-    spurious_table: bool,
-    resulting_tables: dict[str, bool],
-) -> None:
-    """Tests the drop_all_tables function."""
-    create_all_tables(sqlite_engine, DEFAULT_REGISTRY, check=False)
-    ctx = pytest.raises(ValueError, match="table .* does not exist in registry") if spurious_table else nullcontext()
-    with ctx:
-        drop_all_tables(sqlite_engine, DEFAULT_REGISTRY, tables=tables, check=check)
-    check_tables_exist(sqlite_engine, resulting_tables)
-    if spurious_table:
-        return
-    ctx = nullcontext() if check else pytest.raises(SQLAlchemyError, match='no such table')
-    with ctx:
-        drop_all_tables(sqlite_engine, DEFAULT_REGISTRY, tables=tables, check=check)
-    check_tables_exist(sqlite_engine, resulting_tables)
-
-def test_sql_registry_none(sqlite_engine: Engine) -> None:
-    """Tests the behavior of sql_registry=None."""
-    @dataclass
-    class DCNoRegistry(SQLDataclass, sql_registry=None):
-        x: int
-    cls = DCNoRegistry
-    assert cls.__table__ is None
-    assert 'DCNoRegistry' not in DEFAULT_REGISTRY.metadata.tables
-    columns = DCNoRegistry.get_columns()
-    assert list(columns) == ['x']
-    assert isinstance(columns['x'], Column)
-    check_tables_exist(sqlite_engine, {'DCNoRegistry': False})
-    with pytest.raises(ValueError, match='no table has been mapped for DCNoRegistry'):
-        DCNoRegistry.create_table(sqlite_engine)
-    check_tables_exist(sqlite_engine, {'DCNoRegistry': False})
-    with pytest.raises(ValueError, match='no table has been mapped for DCNoRegistry'):
-        DCNoRegistry.drop_table(sqlite_engine)
-    check_tables_exist(sqlite_engine, {'DCNoRegistry': False})
-
-def test_no_register_parent_class(sqlite_engine: Engine) -> None:
-    """Tests two ways of registering a child class but not its parent class."""
-    registry1 = sqlalchemy.orm.registry()
-    @dataclass
-    class Parent1:
-        key: int = field(metadata={'sql_primary_key': True})
-    @dataclass
-    class Child1(SQLDataclass, sql_registry=registry1):
-        x: int
-    assert list(registry1.metadata.tables) == ['Child1']
-    assert set(DEFAULT_REGISTRY.metadata.tables).isdisjoint({'Parent1', 'Child1'})
-    create_all_tables(sqlite_engine, registry1)
-    check_tables_exist(sqlite_engine, {'Parent1': False, 'Child1': True})
-    drop_all_tables(sqlite_engine, registry1)
-    check_tables_exist(sqlite_engine, {'Parent1': False, 'Child1': False})
-    registry2 = sqlalchemy.orm.registry()
-    @dataclass
-    class Parent2(SQLDataclass, sql_registry=None):
-        key: int = field(metadata={'sql_primary_key': True})
-    @dataclass
-    class Child2(SQLDataclass, sql_registry=registry2):
-        x: int
-    assert list(registry2.metadata.tables) == ['Child2']
-    assert set(DEFAULT_REGISTRY.metadata.tables).isdisjoint({'Parent2', 'Child2'})
+    @pytest.mark.parametrize(['tables', 'check', 'spurious_table', 'resulting_tables'], [
+        (
+            None,
+            True,
+            False,
+            {'Example': False, 'ExampleWithExtra': False},
+        ),
+        (
+            None,
+            False,
+            False,
+            {'Example': False, 'ExampleWithExtra': False},
+        ),
+        (
+            ['Example'],
+            True,
+            False,
+            {'Example': False, 'ExampleWithExtra': True},
+        ),
+        (
+            [Example],
+            True,
+            False,
+            {'Example': False, 'ExampleWithExtra': True},
+        ),
+        (
+            [Example.__table__],
+            True,
+            False,
+            {'Example': False, 'ExampleWithExtra': True},
+        ),
+        (
+            [Example, 'ExampleWithExtra'],
+            True,
+            False,
+            {'Example': False, 'ExampleWithExtra': False},
+        ),
+        (
+            ['Fake'],
+            True,
+            True,
+            {'Example': True, 'ExampleWithExtra': True},
+        ),
+        (
+            ['Example', 'Fake'],
+            True,
+            True,
+            {'Example': True, 'ExampleWithExtra': True},
+        ),
+    ])
+    def test_drop_all_tables(
+        self,
+        sqlite_engine: Engine,
+        tables: Optional[list[Any]],
+        check: bool,
+        spurious_table: bool,
+        resulting_tables: dict[str, bool],
+    ) -> None:
+        """Tests the drop_all_tables function."""
+        create_all_tables(sqlite_engine, DEFAULT_REGISTRY, check=False)
+        ctx = (
+            pytest.raises(ValueError, match="table .* does not exist in registry")
+            if spurious_table
+            else nullcontext()
+        )
+        with ctx:
+            drop_all_tables(sqlite_engine, DEFAULT_REGISTRY, tables=tables, check=check)
+        check_tables_exist(sqlite_engine, resulting_tables)
+        if spurious_table:
+            return
+        ctx = nullcontext() if check else pytest.raises(SQLAlchemyError, match='no such table')
+        with ctx:
+            drop_all_tables(sqlite_engine, DEFAULT_REGISTRY, tables=tables, check=check)
+        check_tables_exist(sqlite_engine, resulting_tables)
 
 
 class TestRelationship:
     """Tests for relationships between tables."""
+
+    def test_single_foreign_key_coercion(self) -> None:
+        """Tests that a single foreign key in the field settings gets converted to a singleton tuple."""
+        key = 'Other._id'
+        field_settings = SQLDataclassFieldSettings(sql_foreign_keys=key)  # type: ignore[arg-type]
+        assert field_settings.sql_foreign_keys == (key,)
+        @dataclass(kw_only=True)
+        class DC(SQLDataclass):
+            foreign_id: int = field(metadata={'sql_foreign_keys': key})
+        assert DC._field_settings('foreign_id', base=SQLDataclass) == field_settings
 
     def test_init_false_forced(self) -> None:
         """Tests that init=False is set automatically on a relationship field."""
