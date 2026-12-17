@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from copy import copy
 from dataclasses import MISSING, Field, dataclass, fields, is_dataclass
 from functools import wraps
@@ -7,12 +7,12 @@ from typing import (
     Any,
     ClassVar,
     ForwardRef,
-    Literal,
     Optional,
     TypeAlias,
     TypeVar,
     cast,
     get_args,
+    get_origin,
 )
 
 from sqlalchemy import (
@@ -34,6 +34,7 @@ from fancy_dataclass.settings import FieldSettings, MixinSettings
 from fancy_dataclass.utils import (
     _UNION_TYPES,
     DataclassType,
+    TypeLike,
     _dataclass_field_type_cached,
     _get_origin_cached,
     get_default_field_value,
@@ -69,18 +70,19 @@ def _get_column_type(tp: type, *, registry: Registry = DEFAULT_REGISTRY) -> Type
         return PickleType()
     return col_type
 
-def _get_base_type_for_field_type(field_type: Any) -> type:
-    """Unwraps a compound type wrapping a base type."""
+def _get_base_type_for_field_type(field_type: Any, *, unwrap_collections: bool) -> type:
+    """Unwraps a compound type wrapping a base type.
+    If unwrap_collections=False, only extracts the first non-null type from a union.
+    Otherwise, also unwraps collection types."""
     origin = _get_origin_cached(field_type)
-    if origin in [None, Literal]:
-        return cast(type, field_type)
-    if origin in [*_UNION_TYPES, list]:
+    if origin in _UNION_TYPES:
+        args = tuple(arg for arg in get_args(field_type) if arg is not None)
         # use the type of the first argument
-        # (column should be nullable by default if the type is optional)
-        tp_args = get_args(field_type)
-        return _get_base_type_for_field_type(tp_args[0])
-    # some other compound type
-    return cast(type, origin)
+        return _get_base_type_for_field_type(args[0], unwrap_collections=unwrap_collections)
+    if unwrap_collections and issubclass_safe(origin, Collection):
+        args = get_args(field_type)
+        return _get_base_type_for_field_type(args[0], unwrap_collections=unwrap_collections)
+    return cast(type, field_type)
 
 def _get_table_args_and_kwargs(table_args: Optional[TableArgs]) -> tuple[tuple[Any, ...], dict[str, Any]]:
     """Given TableArgs of a flexible type, returns a pair (positional args, keyword args)."""
@@ -117,6 +119,9 @@ def _ensure_primary_key_cols_are_first(
     return {auto_key: Column(auto_key, Integer, primary_key=True), **cols}
 
 def _omit_from_init(cls: DataclassType, names: Iterable[str]) -> None:
+    """Given a class and a list of field names, overwrites the class's __init__ method so as to remove arguments for
+    those field names.
+    This has a similar effect as if init=False were set for these fields."""
     name_set = set(names)
     orig_init = cls.__init__
     orig_sig = inspect.signature(orig_init)
@@ -131,6 +136,16 @@ def _omit_from_init(cls: DataclassType, names: Iterable[str]) -> None:
         orig_init(self, **kwargs)
     __init__.__signature__ = new_sig  # type: ignore[attr-defined]
     cls.__init__ = __init__  # type: ignore[method-assign]
+
+def _collection_class_for_field_type(field_type: TypeLike) -> Optional[type]:
+    """Given a field type, returns an associated collection class which will be passed as the collection_class argument
+    to a `sqlalchemy.orm.relationship`, if applicable."""
+    if (origin := get_origin(field_type)) is None:
+        return None
+    for coll_type in [list, set, tuple]:
+        if issubclass_safe(origin, coll_type):
+            return coll_type
+    return None
 
 
 ############
@@ -279,12 +294,12 @@ class SQLDataclass(DataclassMixin):
             return {}
         column_name = fld.name if (settings.sql_column_name is None) else settings.sql_column_name
         column_type = settings.sql_column_type
-        tp = _dataclass_field_type_cached(cls, fld.name)  # type: ignore[arg-type]
-        tp = _get_base_type_for_field_type(tp)
+        field_type = _dataclass_field_type_cached(cls, fld.name)  # type: ignore[arg-type]
+        base_type = _get_base_type_for_field_type(field_type, unwrap_collections=False)
         if column_type is None:
-            if issubclass_safe(tp, SQLDataclass):  # nested SQLDataclass
-                return cast(type[SQLDataclass], tp).get_columns()
-            column_type = _get_column_type(tp)
+            if issubclass_safe(field_type, SQLDataclass):  # nested SQLDataclass
+                return cast(type[SQLDataclass], base_type).get_columns()
+            column_type = _get_column_type(base_type)
         # TODO: non-optional fields should set nullable=False, but this seems to break things for nested SQLDataclasses?
         column_kwargs = {}
         if (default := get_default_field_value(fld)) is not MISSING:
@@ -322,19 +337,20 @@ class SQLDataclass(DataclassMixin):
             return None
         # TODO: this evaluates eagerly, causing problems for cyclic references which are not stringized,
         # but perhaps we can defer evaluation further?
-        tp = _dataclass_field_type_cached(cls, fld.name)  # type: ignore[arg-type]
-        tp = _get_base_type_for_field_type(tp)
-        if isinstance(tp, ForwardRef):
+        field_type = _dataclass_field_type_cached(cls, fld.name)  # type: ignore[arg-type]
+        base_type = _get_base_type_for_field_type(field_type, unwrap_collections=True)
+        if isinstance(base_type, ForwardRef):
             # extract referenced type from a ForwardRef
-            tp = tp.__forward_arg__
+            base_type = base_type.__forward_arg__
         if isinstance(settings.sql_relationship, Relationship):
             rel = settings.sql_relationship
             if rel.argument is None:
                 # fill in the table argument based on the field type
                 rel = copy(rel)
-                rel.argument = tp
+                rel.argument = base_type
             return rel
-        return relationship(tp)
+        collection_class = _collection_class_for_field_type(field_type)
+        return relationship(base_type, collection_class=collection_class)
 
     @classmethod
     def get_relationships(cls) -> dict[str, Relationship[Any]]:

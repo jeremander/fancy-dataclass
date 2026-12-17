@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -37,6 +37,7 @@ import sqlalchemy.sql.sqltypes
 from typing_extensions import Doc
 
 from fancy_dataclass.sql import DEFAULT_REGISTRY, SQLDataclass, create_all_tables, drop_all_tables
+from fancy_dataclass.utils import TypeLike
 
 
 ####################
@@ -121,6 +122,7 @@ _GLOBAL_SQL_TABLE_NAMES = {cls.__table__.name for cls in [  # type: ignore[attr-
 
 @pytest.fixture
 def sqlite_engine(tmpdir: Path) -> Iterator[Engine]:
+    """Fixture providing a new sqlalchemy engine (in-memory sqlite)."""
     path = f'sqlite:///{tmpdir}/test.sqlite'
     engine = create_engine(path)
     @event.listens_for(engine, 'connect')
@@ -144,6 +146,7 @@ def clear_registry() -> Iterator[None]:
 
 @pytest.fixture
 def session(sqlite_engine: Engine) -> Iterator[Session]:
+    """Fixture providing a new sqlalchemy session."""
     DEFAULT_REGISTRY.metadata.create_all(sqlite_engine)
     SessionLocal = sessionmaker(bind=sqlite_engine)
     sess = SessionLocal()
@@ -805,6 +808,50 @@ class TestRelationship:
         session.commit()
         assert len(session.query(Child).all()) == 2
         assert parent.children == children
+
+    @pytest.mark.parametrize('coll_type', [list, set, Sequence])
+    def test_many_to_one_collection_type(self, sqlite_engine: Engine, session: Session, coll_type: TypeLike) -> None:
+        """Tests a bidirectional many-to-one relationship which uses back_populates."""
+        registry = sqlalchemy.orm.registry()
+        @dataclass(unsafe_hash=True)
+        class Child(SQLDataclass, sql_registry=registry):
+            _id: int = field(metadata={'sql_primary_key': True})
+            parent_id: int = field(metadata={'sql_foreign_keys': ['Parent._id']})
+        @dataclass
+        class ParentBase:
+            _id: int = field(metadata={'sql_primary_key': True})
+        children_field = field(init=False, metadata={'sql_relationship': True})
+        if coll_type is list:
+            @dataclass
+            class Parent(ParentBase, SQLDataclass, sql_registry=registry):
+                children: list[Child] = children_field
+        elif coll_type is set:
+            @dataclass
+            class Parent(ParentBase, SQLDataclass, sql_registry=registry):
+                children: set[Child] = children_field
+        else:
+            assert coll_type is Sequence
+            @dataclass
+            class Parent(ParentBase, SQLDataclass, sql_registry=registry):
+                children: Sequence[Child] = children_field
+        create_all_tables(sqlite_engine, registry)
+        coll_constructor: Callable[..., Collection[Child]] = list if (coll_type is Sequence) else coll_type
+        empty_coll = coll_constructor()
+        parent = Parent(_id=0)
+        assert parent.children == empty_coll
+        session.add(parent)
+        session.commit()
+        assert parent.children == empty_coll
+        children = [Child(_id=0, parent_id=0), Child(_id=1, parent_id=0)]
+        assert parent.children == empty_coll
+        session.add_all(children)
+        session.commit()
+        assert parent.children == coll_constructor(children)
+        # adding duplicate child does nothing
+        session.add(children[0])
+        session.commit()
+        assert len(session.query(Child).all()) == 2
+        assert parent.children == coll_constructor(children)
 
     def test_homogeneous_many_to_many(self, sqlite_engine: Engine, session: Session) -> None:
         """Tests a homogeneous many-to-many relationship."""
