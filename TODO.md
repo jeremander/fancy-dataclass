@@ -4,9 +4,6 @@
 
 ## v0.13.0
 
-- Field type resolution
-  - Avoid `field.type` everywhere in favor of `get_type_hints`, to resolve forward refs?
-  - Also cache `get_type_hints` call?
 - Make field settings a `Mapping`, combinable with `|` to get more type safety for settings
   - Make the class and field settings types be more publicly available attributes on the dataclass type itself? Remove dunders?
 - Documentation

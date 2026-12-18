@@ -166,24 +166,28 @@ def test_boolean_flag() -> None:
     @dataclass
     class DC2(SubprocessDataclass, subproc_exec_name='prog'):
         flag: bool = field(metadata={'subproc_flag': True})
-    for cls in [DC1, DC2]:
+    @dataclass
+    class DC3(SubprocessDataclass, subproc_exec_name='prog'):
+        # this is valid even though the field type is stringized
+        flag: 'bool' = field(metadata={'subproc_flag': True})
+    for cls in [DC1, DC2, DC3]:
         assert cls(False).get_args() == ['prog']
         assert cls(True).get_args() == ['prog', '--flag']
     @dataclass
-    class DC3(SubprocessDataclass, subproc_exec_name='prog'):
+    class DC4(SubprocessDataclass, subproc_exec_name='prog'):
         flag: bool = field(metadata={'subproc_flag': False})
-    assert DC3(False).get_args() == ['prog', '--flag', 'False']
-    assert DC3(True).get_args() == ['prog', '--flag', 'True']
+    assert DC4(False).get_args() == ['prog', '--flag', 'False']
+    assert DC4(True).get_args() == ['prog', '--flag', 'True']
     # subproc_flag is set to False even though field is not boolean (gets ignored)
     @dataclass
-    class DC4(SubprocessDataclass, subproc_exec_name='prog'):
+    class DC5(SubprocessDataclass, subproc_exec_name='prog'):
         val: int = field(metadata={'subproc_flag': False})
-    assert DC4(1).get_args() == ['prog', '--val', '1']
-    assert DC4(False).get_args() == ['prog', '--val', 'False']
+    assert DC5(1).get_args() == ['prog', '--val', '1']
+    assert DC5(False).get_args() == ['prog', '--val', 'False']
     # subproc_flag is set to True even though field is not boolean (error)
     with pytest.raises(ValueError, match='cannot use subproc_flag=True when the field type is not bool'):
         @dataclass
-        class DC5(SubprocessDataclass, subproc_exec_name='prog'):
+        class DC6(SubprocessDataclass, subproc_exec_name='prog'):
             val: int = field(metadata={'subproc_flag': True})
 
 def test_subproc_repeat() -> None:
@@ -228,10 +232,11 @@ def test_class_var() -> None:
         a: ClassVar[int] = 1
         b: ClassVar[int] = field(default=2, metadata={'subproc_exclude': False})
         c: ClassVar[int] = field(default=3, metadata={'subproc_exclude': True})
-        d: int
-        e: int = field(metadata={'subproc_exclude': False})
-        f: int = field(metadata={'subproc_exclude': True})
-    assert DC1(4, 5, 6).get_args() == ['prog', '-b', '2', '-d', '4', '-e', '5']
+        d: 'ClassVar[int]' = field(default=3)
+        e: int
+        f: int = field(metadata={'subproc_exclude': False})
+        g: int = field(metadata={'subproc_exclude': True})
+    assert DC1(4, 5, 6).get_args() == ['prog', '-b', '2', '-e', '4', '-f', '5']
     # can make a ClassVar positional or set its option name
     @dataclass
     class DC2(SubprocessDataclass, subproc_exec_name='prog'):

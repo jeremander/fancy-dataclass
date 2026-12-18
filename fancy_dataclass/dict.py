@@ -177,14 +177,16 @@ class DictDataclass(ValidatedDataclass, validate=True):
         flattened_field_names = set()
         for fld in fields:
             settings = cls._dict_dataclass_field_settings(fld.name)
-            if issubclass_safe(fld.type, DictDataclass):
-                if class_flatten:
-                    flatten_field = settings.flatten is not False
-                else:
-                    flatten_field = bool(settings.flatten)
-                if flatten_field:
-                    flattened_field_names.add(fld.name)
-            # otherwise, field cannot be flattened, so ignore any flags
+            tp = _dataclass_field_type_cached(cls, fld.name)  # type: ignore[arg-type]
+            if not issubclass_safe(tp, DictDataclass):
+                # field cannot be flattened, so ignore any flags
+                continue
+            if class_flatten:
+                flatten_field = settings.flatten is not False
+            else:
+                flatten_field = bool(settings.flatten)
+            if flatten_field:
+                flattened_field_names.add(fld.name)
         return flattened_field_names
 
     def _dict_init(self) -> AnyDict:
@@ -233,7 +235,8 @@ class DictDataclass(ValidatedDataclass, validate=True):
             fld_settings = self._dict_dataclass_field_settings(fld.name)
             if (should_suppress := fld_settings.suppress) is None:
                 # suppress field by default if it is a ClassVar or InitVar or init=False
-                should_suppress = type_is_classvar(fld.type) or isinstance(fld.type, InitVar) or (not fld.init)
+                tp = _dataclass_field_type_cached(type(self), fld.name)  # type: ignore[arg-type]
+                should_suppress = type_is_classvar(tp) or isinstance(tp, InitVar) or (not fld.init)
             if should_suppress:
                 continue
             val = getattr(self, name)
@@ -433,10 +436,10 @@ class DictDataclass(ValidatedDataclass, validate=True):
         for fld in fields:
             if not fld.init:  # ignore fields where init=False
                 continue
-            # ignore ClassVars
-            if _get_origin_cached(fld.type) is ClassVar:  # type: ignore[arg-type]
-                continue
             tp = _dataclass_field_type_cached(cls, fld.name)  # type: ignore[arg-type]
+            # ignore ClassVars
+            if _get_origin_cached(tp) is ClassVar:
+                continue
             if fld.name in flattened_field_names:
                 assert isinstance(tp, type)
                 assert issubclass(tp, DictDataclass)

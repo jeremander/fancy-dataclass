@@ -10,6 +10,7 @@ from fancy_dataclass.dict import AnyDict, DictDataclass, DictDataclassSettings
 from fancy_dataclass.utils import (
     AnyVersion,
     MissingRequiredFieldError,
+    _dataclass_field_type_cached,
     check_dataclass,
     fully_qualified_class_name,
     get_dataclass_fields,
@@ -259,13 +260,15 @@ class VersionedDataclass(DictDataclass):
             return self
         kwargs = {}
         for fld in get_dataclass_fields(cls):
-            if hasattr(self, fld.name):
-                val = getattr(self, fld.name)
-                if isinstance(val, VersionedDataclass) and issubclass_safe(fld.type, VersionedDataclass):
-                    val = val.migrate(fld.type.version)  # type: ignore[union-attr]
-                kwargs[fld.name] = val
+            name = fld.name
+            if hasattr(self, name):
+                val = getattr(self, name)
+                tp = _dataclass_field_type_cached(cls, name)  # type: ignore[arg-type]
+                if isinstance(val, VersionedDataclass) and issubclass_safe(tp, VersionedDataclass):
+                    val = val.migrate(tp.version)  # type: ignore[union-attr]
+                kwargs[name] = val
             elif (fld.default == dataclasses.MISSING) and (fld.default_factory == dataclasses.MISSING):
-                raise MissingRequiredFieldError(fld.name)
+                raise MissingRequiredFieldError(name)
         return cls(**kwargs)
 
     @classmethod

@@ -136,6 +136,10 @@ def test_validate_classvar() -> None:
         @dataclass
         class DCClassVarBad(ValidatedDataclass):
             x: ClassVar[int] = 'a'
+    with raises_field_type_err(DCClassVarBad, 'x', int, 'a'):
+        @dataclass
+        class DCClassVarBad(ValidatedDataclass):
+            x: 'ClassVar[int]' = 'a'
     @dataclass
     class DCClassVar(ValidatedDataclass):
         x: ClassVar[int]

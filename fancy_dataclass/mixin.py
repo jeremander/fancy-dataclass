@@ -9,6 +9,7 @@ from typing_extensions import Self
 
 from fancy_dataclass.settings import FieldSettings, MixinSettings
 from fancy_dataclass.utils import (
+    _dataclass_field_type_cached,
     check_dataclass,
     get_dataclass_fields,
     get_subclass_with_name,
@@ -59,9 +60,10 @@ def _reconcile_base_dataclasses(bases: Iterable[type]) -> None:
                 if base != base_map[fld.name]:
                     raise TypeError(f'duplicate field name {fld.name!r}')
             else:
-                field_type_map[fld.name] = fld.type
+                tp = _dataclass_field_type_cached(cls, fld.name)
+                field_type_map[fld.name] = tp
                 base_map[fld.name] = base
-                flds.append((fld.name, fld.type, fld))
+                flds.append((fld.name, tp, fld))
 
 
 ############

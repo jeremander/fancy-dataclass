@@ -1,5 +1,5 @@
 from collections.abc import Sequence
-from dataclasses import Field, dataclass
+from dataclasses import dataclass
 import subprocess
 from typing import Any, ClassVar, Optional, cast
 
@@ -7,7 +7,13 @@ from typing_extensions import override
 
 from fancy_dataclass.mixin import DataclassMixin
 from fancy_dataclass.settings import FieldSettings, MixinSettings
-from fancy_dataclass.utils import _get_origin_cached, get_dataclass_fields, obj_class_name
+from fancy_dataclass.utils import (
+    TypeLike,
+    _dataclass_field_type_cached,
+    get_dataclass_fields,
+    obj_class_name,
+    type_is_classvar,
+)
 
 
 ############
@@ -68,8 +74,8 @@ class SubprocessDataclassFieldSettings(FieldSettings):
             if self.subproc_repeat:
                 raise ValueError('cannot set both subproc_repeat=True and subproc_positional=True')
 
-    def _should_exclude_field(self, fld: Field[Any]) -> bool:
-        if _get_origin_cached(fld.type) is ClassVar:  # type: ignore[arg-type]
+    def _should_exclude_field(self, field_type: TypeLike) -> bool:
+        if type_is_classvar(field_type):
             # by default, exclude fields associated with the class rather than the instance
             return self.subproc_exclude is not False
         return self.subproc_exclude is True
@@ -150,7 +156,8 @@ class SubprocessDataclass(DataclassMixin):
         # make sure there is at most one exec field
         exec_field = None
         for fld in get_dataclass_fields(cls, include_all=True):
-            fld_settings = cls._subprocess_dataclass_field_settings(fld.name)
+            name = fld.name
+            fld_settings = cls._subprocess_dataclass_field_settings(name)
             if fld_settings.subproc_is_exec:
                 if cls_exec_name is not None:
                     raise TypeError(
@@ -162,8 +169,8 @@ class SubprocessDataclass(DataclassMixin):
                         "cannot have more than one field with 'subproc_is_exec' flag set to True "
                         f"(already set executable to {exec_field})"
                     )
-                exec_field = fld.name
-            if fld_settings.subproc_flag and (fld.type is not bool):
+                exec_field = name
+            if fld_settings.subproc_flag and (_dataclass_field_type_cached(cls, name) is not bool):  # type: ignore[arg-type]
                 raise ValueError('cannot use subproc_flag=True when the field type is not bool')
 
     def get_arg(self, name: str) -> list[str]:
@@ -174,11 +181,11 @@ class SubprocessDataclass(DataclassMixin):
 
         Returns:
             List of command-line args corresponding to the field"""
-        fld = self.__dataclass_fields__[name]  # type: ignore[attr-defined]
         settings = self._subprocess_dataclass_field_settings(name)
         if settings.subproc_is_exec:  # this field is the executable, so return no arguments
             return []
-        exclude = settings._should_exclude_field(fld)
+        tp = _dataclass_field_type_cached(type(self), name)  # type: ignore[arg-type]
+        exclude = settings._should_exclude_field(tp)
         if exclude:  # exclude the argument
             return []
         val = getattr(self, name, None)

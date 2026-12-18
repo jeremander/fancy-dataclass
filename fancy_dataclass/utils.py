@@ -552,4 +552,6 @@ def _validate_dataclass_field_cached(
 def _validate_dataclass_field(cls: type, fld: Field[Any], value: Any, *, is_default: bool = False) -> None:
     """Given a dataclass type, Field object, and field value, checks if the value matches the expected type.
     If not, raises a [`FieldTypeValidationError`][fancy_dataclass.utils.FieldTypeValidationError]."""
-    _validate_dataclass_field_cached(cls, fld.type, fld.name, is_default)(value)  # type: ignore[arg-type]
+    name = fld.name
+    tp = _dataclass_field_type_cached(cls, name)
+    _validate_dataclass_field_cached(cls, tp, name, is_default)(value)

@@ -328,13 +328,13 @@ class CLIDataclassFieldSettings(FieldSettings):
     show_default: Optional[bool] = None
     switch: bool = False
 
-    def _validate_field(self, fld: Field[Any]) -> None:
-        """Validates the given Field according to the field settings."""
+    def _validate_field_type(self, field_name: str, field_type: TypeLike) -> None:
+        """Validates the given field type according to the field settings."""
         if self.switch:
-            if fld.type is not bool:
-                raise ValueError(f'cannot use switch=True for field {fld.name!r} which is not a bool')
-            if len(fld.name) == 1:
-                raise ValueError(f'cannot use switch=True for field {fld.name!r} with 1-letter name')
+            if field_type is not bool:
+                raise ValueError(f'cannot use switch=True for field {field_name!r} which is not a bool')
+            if len(field_name) == 1:
+                raise ValueError(f'cannot use switch=True for field {field_name!r} with 1-letter name')
 
 
 ##########
@@ -402,7 +402,8 @@ class CLIDataclass(DocDataclass):
         for fld in fields(cls):  # type: ignore[arg-type]
             name = fld.name
             settings = cls._cli_dataclass_field_settings(name)
-            settings._validate_field(fld)
+            tp = _dataclass_field_type_cached(cls, name)  # type: ignore[arg-type]
+            settings._validate_field_type(name, tp)
             if not fld.metadata.get('subcommand', False):
                 continue
             if subcommand is not None:
@@ -411,7 +412,6 @@ class CLIDataclass(DocDataclass):
                 )
             # check field type is CLIDataclass or Union thereof
             subcommand = name
-            tp = _dataclass_field_type_cached(cls, name)  # type: ignore[arg-type]
             if issubclass_safe(tp, CLIDataclass):
                 continue
             err = TypeError(

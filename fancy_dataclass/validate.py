@@ -10,6 +10,7 @@ from fancy_dataclass.settings import FieldSettings, MixinSettings
 from fancy_dataclass.utils import (
     DataclassType,
     FieldTypeValidationError,
+    _dataclass_field_type_cached,
     _validate_dataclass_field,
     get_dataclass_fields,
     type_is_classvar,
@@ -33,9 +34,11 @@ def _first_non_null(vals: Iterable[Optional[T]], *, default: T) -> T:
 def _validate_dataclass_fields(cls: type['ValidatedDataclass']) -> None:
     """Validates all dataclass fields (including ClassVars) for a ValidatedDataclass subclass."""
     for fld in get_dataclass_fields(cls, include_all=True):
-        if type_is_classvar(fld.type) and hasattr(cls, fld.name):
-            _validate_dataclass_field(cls, fld, getattr(cls, fld.name))
-        elif (cls._field_validation_flags(fld.name).validate_init) and (fld.default is not MISSING):
+        name = fld.name
+        tp = _dataclass_field_type_cached(cls, name)  # type: ignore[arg-type]
+        if type_is_classvar(tp) and hasattr(cls, name):
+            _validate_dataclass_field(cls, fld, getattr(cls, name))
+        elif (cls._field_validation_flags(name).validate_init) and (fld.default is not MISSING):
             _validate_dataclass_field(cls, fld, fld.default, is_default=True)
 
 def _hook_setattr_for_assignment_validation(cls: type[DataclassMixin]) -> None:

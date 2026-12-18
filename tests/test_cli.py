@@ -1401,6 +1401,10 @@ def test_switch() -> None:
         @dataclass
         class DCStr(CLIDataclass):
             val: str = field(metadata={'switch': True})
+    # check that this does not error even though the field type is represented as a string
+    @dataclass
+    class DCStringizedBool(CLIDataclass):
+        flag: 'bool' = field(default=False, metadata={'switch': True})
     with pytest.raises(ValueError, match="cannot use switch=True for field 'x' with 1-letter name"):
         @dataclass
         class DCSingleChar(CLIDataclass):
