@@ -1,9 +1,10 @@
+from collections.abc import Iterator, Mapping
 from dataclasses import Field, fields, is_dataclass
 from typing import Any
 
-from typing_extensions import Self
+from typing_extensions import Self, override
 
-from fancy_dataclass.utils import _validate_dataclass_field, check_dataclass
+from fancy_dataclass.utils import DisjointChainMap, _validate_dataclass_field, check_dataclass
 
 
 class _DataclassFieldValidate:
@@ -15,7 +16,37 @@ class _DataclassFieldValidate:
             _validate_dataclass_field(type(self), fld, getattr(self, fld.name))
 
 
-class MixinSettings(_DataclassFieldValidate):
+class _DataclassMapping(Mapping[str, Any]):
+    """Mixin class which makes a dataclass type act like a `Mapping` in that its attributes can be looked up with
+    index syntax."""
+
+    @override
+    def __getitem__(self, key: str) -> Any:
+        if hasattr(self, key):
+            return getattr(self, key)
+        raise KeyError(key)
+
+    @override
+    def __iter__(self) -> Iterator[str]:
+        return iter(self.__dataclass_fields__)  # type: ignore[attr-defined]
+
+    @override
+    def __len__(self) -> int:
+        return len(self.__dataclass_fields__)  # type: ignore[attr-defined]
+
+    def __or__(self, other: Mapping[str, Any]) -> DisjointChainMap[str, Any]:
+        """Combines this mapping with another, returning an immutable view of their union mapping.
+        If any keys overlap, raises a ValueError."""
+        for name in other:
+            if name in self:
+                raise ValueError(f'duplicate field {name!r}')
+        return DisjointChainMap(self) | other
+
+    def __ror__(self, other: Mapping[str, Any]) -> DisjointChainMap[str, Any]:
+        return other | DisjointChainMap(self)
+
+
+class MixinSettings(_DataclassFieldValidate, _DataclassMapping):
     """Base class for settings to be associated with `fancy_dataclass` mixins.
 
     Each [`DataclassMixin`][fancy_dataclass.mixin.DataclassMixin] class may store a `__settings_type__` attribute
@@ -23,7 +54,7 @@ class MixinSettings(_DataclassFieldValidate):
     The settings object will be instantiated as a `__settings__` attribute on a mixin subclass when it is defined."""
 
 
-class FieldSettings(_DataclassFieldValidate):
+class FieldSettings(_DataclassFieldValidate, _DataclassMapping):
     """Class storing a bundle of parameters that will be extracted from dataclass field metadata.
 
     Each [`DataclassMixin`][fancy_dataclass.mixin.DataclassMixin] class may store a `__field_settings_type__` attribute

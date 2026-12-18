@@ -1,7 +1,7 @@
 """Various utility functions and classes."""
 
 import collections.abc
-from collections.abc import Callable, Hashable, Sequence
+from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence
 from contextlib import suppress
 import dataclasses
 from dataclasses import MISSING, Field, is_dataclass
@@ -30,7 +30,7 @@ from typing import (
 )
 
 from typeguard import CollectionCheckStrategy, TypeCheckError, check_type
-from typing_extensions import Never, _AnnotatedAlias
+from typing_extensions import Never, Self, _AnnotatedAlias, override
 
 
 if TYPE_CHECKING:
@@ -123,6 +123,74 @@ class MissingRequiredFieldError(ValueError):
             msg += f' (alias {alias!r})'
         msg += ' is required'
         super().__init__(msg)
+
+
+####################
+# COLLECTION TYPES #
+####################
+
+class ImmutableChainMap(Mapping[T, V]):
+    """An immutable mapping similar to `collections.ChainMap`."""
+
+    def __init__(self, *maps: Mapping[T, V]) -> None:
+        """Constructor for `ImmutableChainMap`.
+
+        Args:
+            maps: mappings to chain (earlier ones take priority)"""
+        self._mappings: tuple[Mapping[T, V], ...] = maps
+
+    @override
+    def __getitem__(self, key: T) -> V:
+        for mapping in self._mappings:
+            with suppress(KeyError):
+                return mapping[key]
+        raise KeyError(key)
+
+    @override
+    def __iter__(self) -> Iterator[T]:
+        seen: set[T] = set()
+        for mapping in self._mappings:
+            for key in mapping:
+                if key not in seen:
+                    seen.add(key)
+                    yield key
+
+    @override
+    def __len__(self) -> int:
+        return len(set().union(*self._mappings))
+
+    def __or__(self, other: Mapping[T, V]) -> Self:
+        # prefer flat over nested structure
+        other_mappings = other._mappings if isinstance(other, ImmutableChainMap) else (other,)
+        return type(self)(*self._mappings, *other_mappings)
+
+    def __ror__(self, other: Mapping[T, V]) -> Self:
+        # prefer flat over nested structure
+        other_mappings = other._mappings if isinstance(other, ImmutableChainMap) else (other,)
+        return type(self)(*other_mappings, *self._mappings)
+
+    def __repr__(self) -> str:
+        return f'{type(self).__name__}({dict(self)})'
+
+
+class DisjointChainMap(ImmutableChainMap[T, V]):
+    """Subclass of `ImmutableChainMap` which only allows keys of different mappings to be unique."""
+
+    def __init__(self, *maps: Mapping[T, V]) -> None:
+        """Constructor for `DisjointChainMap`.
+
+        Args:
+            maps: mappings to chain (earlier ones take priority)
+
+        Raises:
+            ValueError: if any duplicate keys occur"""
+        super().__init__(*maps)
+        seen = set()
+        for mapping in self._mappings:
+            for key in mapping:
+                if key in seen:
+                    raise ValueError(f'duplicate key {key!r}')
+                seen.add(key)
 
 
 ####################

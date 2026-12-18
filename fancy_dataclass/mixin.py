@@ -72,7 +72,8 @@ def _reconcile_base_dataclasses(bases: Iterable[type]) -> None:
 
 def _get_settings_type(cls: type) -> Optional[type[MixinSettings]]:
     """Gets the value of the __settings_type__ field of a class, if it is defined specifically on that class
-    (not inherited from a base class)."""
+    (not inherited from a base class).
+    Returns `None` if the attribute is not present."""
     if (tp := cls.__dict__.get('__settings_type__')) and (not issubclass_safe(tp, MixinSettings)):
         raise TypeError(f'{cls.__name__}.__settings_type__ should be a subclass of MixinSettings')
     return tp
@@ -148,7 +149,7 @@ def _configure_mixin_settings(cls: type['DataclassMixin'], **kwargs: Any) -> Non
     cls.__settings_map__ = settings_map
 
 def _get_field_settings_type(cls: type) -> Optional[type[FieldSettings]]:
-    """Gets the value of the __field_settings_type__ field of a class, if it is defined specifically on that class
+    """Gets the value of the `__field_settings_type__` field of a class, if it is defined specifically on that class
     (not inherited from a base class)."""
     if (tp := cls.__dict__.get('__field_settings_type__')) and (not issubclass_safe(tp, FieldSettings)):
         raise TypeError(f'{cls.__name__}.__field_settings_type__ should be a subclass of FieldSettings')
