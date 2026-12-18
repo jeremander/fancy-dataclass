@@ -11,6 +11,7 @@
   - Make the class and field settings types be more publicly available attributes on the dataclass type itself? Remove dunders?
 - Documentation
   - Changelog
+  - How to run/analyze benchmarks.
 - Try `ty`?
 
 ## Future
@@ -88,7 +89,3 @@
   - Identify bottlenecks and focus on those.
   - Memory usage & speed
   - Use __slots__? (can set this in dataclass options: does it break other things?)
-- Optional dependencies
-  - Allow `tomlkit` for now, make `sql` optional
-  - May be overkill unless dependencies are heavy
-  - Document this

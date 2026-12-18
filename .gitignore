@@ -15,3 +15,4 @@ fancy_dataclass/docs/sitemap.xml.gz
 .doc-checksum
 .vscode/
 .python-version
+.benchmarks/
