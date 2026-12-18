@@ -11,7 +11,6 @@
   - Make the class and field settings types be more publicly available attributes on the dataclass type itself? Remove dunders?
 - Documentation
   - Changelog
-  - How to run/analyze benchmarks.
 - Try `ty`?
 
 ## Future

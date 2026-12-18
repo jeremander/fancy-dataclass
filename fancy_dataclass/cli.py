@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from argparse import (
     Action,
     ArgumentParser,
@@ -6,11 +8,12 @@ from argparse import (
     Namespace,
     _ArgumentGroup,
     _MutuallyExclusiveGroup,
+    _SubParsersAction,
 )
 import builtins
 from collections.abc import Callable, Iterable, Sequence
 from collections.abc import Set as AbstractSet
-from dataclasses import MISSING, dataclass, fields, replace
+from dataclasses import MISSING, Field, dataclass, fields, replace
 from enum import IntEnum
 from typing import Any, ClassVar, Literal, Optional, TypeGuard, TypeVar, cast, get_args, get_origin
 
@@ -22,6 +25,7 @@ from fancy_dataclass.settings import FieldSettings, MixinSettings
 from fancy_dataclass.utils import (
     _UNION_TYPES,
     AnyVersion,
+    TypeLike,
     _dataclass_field_type_cached,
     camel_case_to_kebab_case,
     check_dataclass,
@@ -44,7 +48,7 @@ _ADD_ARGUMENT_GROUP_KWARG_NAMES = {'description', 'argument_default', 'conflict_
 # HELPER FUNCTIONS #
 ####################
 
-def _get_parser_group_name(settings: 'CLIDataclassFieldSettings', name: str) -> Optional[tuple[str, bool]]:
+def _get_parser_group_name(settings: CLIDataclassFieldSettings, name: str) -> Optional[tuple[str, bool]]:
     if settings.group:
         if settings.exclusive_group:
             raise ValueError(f'{name!r} specifies both group and exclusive_group: must choose only one')
@@ -153,6 +157,72 @@ def _deconflict_duplicate_dests(parser: ArgParser, dest: str) -> None:
         raise ValueError(f'duplicate destination field {dest!r}')
     parser._dests.add(dest)  # type: ignore[union-attr]
 
+def _configure_subparser(
+    parser: ArgumentParser,
+    subparsers: _SubParsersAction[ArgumentParser],
+    cls: type[CLIDataclass],
+) -> None:
+    descr_brief = cls._parser_description_brief()
+    subparser_kwargs = cls._parser_kwargs()
+    if 'formatter_class' not in subparser_kwargs:
+        # inherit formatter_class from the parent
+        subparser_kwargs['formatter_class'] = parser.formatter_class
+    command_name = cls._cli_dataclass_settings().command_name
+    assert isinstance(command_name, str)
+    subparser = subparsers.add_parser(command_name, help=descr_brief, **subparser_kwargs)
+    # a subparser inherits the dest variables of its parents but *not* its siblings, so make a copy
+    subparser._dests = set(parser._dests)  # type: ignore[attr-defined]
+    cls.configure_parser(subparser)
+
+def _get_base_type_and_nargs_for_tuple_type(tp_args: tuple[TypeLike, ...]) -> tuple[type, str | int]:
+    tp = cast(type, tp_args[0])
+    if (len(tp_args) == 2) and (tp_args[1] is Ellipsis):
+        return (tp, '*')
+    if any(arg is not tp for arg in tp_args[1:]):
+        raise TypeError('arguments to tuple type must all be the same in CLIDataclass field')
+    return (tp, len(tp_args))
+
+def _is_cli_dataclass_type(tp: type) -> TypeGuard[CLIDataclass]:
+    return issubclass_safe(tp, CLIDataclass)
+
+def _check_list_or_tuple_field_type(origin_type: TypeLike, tp_args: tuple[type, ...]) -> None:
+    for arg in tp_args:
+        if not _is_cli_dataclass_type(arg):
+            continue
+        if issubclass_safe(origin_type, list):
+            name = f'list of {arg.__name__}'  # type: ignore[attr-defined]
+        else:
+            name = f'tuple with {arg}'
+        raise ValueError(f'{name} not allowed in CLIDataclass parser')
+
+def _get_base_type_for_literal(tp_args: tuple[Any, ...]) -> Optional[TypeLike]:
+    arg_types = {type(arg) for arg in tp_args}
+    if len(arg_types) == 1:
+        return arg_types.pop()
+    return None
+
+def _get_dest_for_field(fld: Field[Any]) -> str:
+    meta = fld.metadata
+    # if user did not explicitly set 'dest', use the field name, not whatever flag was provided
+    return cast(str, meta.get('dest', fld.name))
+
+def _configure_subcommand(
+    tp_args: tuple[TypeLike, ...],
+    subcommand_dest_name: str,
+    name: str,
+    parser: ArgumentParser,
+    required: bool,
+    has_default: bool,
+    help_str: Optional[str],
+) -> None:
+    # create subparsers for each variant
+    if (not required) and (not has_default):
+        raise ValueError(f'{name!r} field cannot set required=False with no default value')
+    subparsers = parser.add_subparsers(dest=subcommand_dest_name, required=required, help=help_str, metavar=name)
+    for arg in tp_args:
+        assert issubclass_safe(arg, CLIDataclass)
+        _configure_subparser(parser, subparsers, cast(type[CLIDataclass], arg))
+
 
 ############
 # SETTINGS #
@@ -258,6 +328,14 @@ class CLIDataclassFieldSettings(FieldSettings):
     show_default: Optional[bool] = None
     switch: bool = False
 
+    def _validate_field(self, fld: Field[Any]) -> None:
+        """Validates the given Field according to the field settings."""
+        if self.switch:
+            if fld.type is not bool:
+                raise ValueError(f'cannot use switch=True for field {fld.name!r} which is not a bool')
+            if len(fld.name) == 1:
+                raise ValueError(f'cannot use switch=True for field {fld.name!r} with 1-letter name')
+
 
 ##########
 # MIXINS #
@@ -322,31 +400,34 @@ class CLIDataclass(DocDataclass):
         subcommand = None
         names = set()
         for fld in fields(cls):  # type: ignore[arg-type]
+            name = fld.name
+            settings = cls._cli_dataclass_field_settings(name)
+            settings._validate_field(fld)
             if not fld.metadata.get('subcommand', False):
                 continue
-            if subcommand is None:
-                # check field type is CLIDataclass or Union thereof
-                subcommand = fld.name
-                tp = _dataclass_field_type_cached(cls, fld.name)  # type: ignore[arg-type]
-                if issubclass_safe(tp, CLIDataclass):
-                    continue
-                err = TypeError(
-                    f'invalid subcommand field {fld.name!r}, type must be a CLIDataclass or Union thereof'
+            if subcommand is not None:
+                raise TypeError(
+                    f'multiple fields ({subcommand} and {name}) are registered as subcommands, at most one is allowed'
                 )
-                if type_is_union(tp):
-                    tp_args = [arg for arg in get_args(tp) if (arg is not type(None))]
-                    for arg in tp_args:
-                        if not issubclass_safe(arg, CLIDataclass):
-                            raise err
-                        name = arg._cli_dataclass_settings().command_name
-                        if name in names:
-                            raise TypeError(f'duplicate command name {name!r} in subcommand field {subcommand!r}')
-                        names.add(name)
-                    continue
-                raise err
-            raise TypeError(
-                f'multiple fields ({subcommand} and {fld.name}) are registered as subcommands, at most one is allowed'
+            # check field type is CLIDataclass or Union thereof
+            subcommand = name
+            tp = _dataclass_field_type_cached(cls, name)  # type: ignore[arg-type]
+            if issubclass_safe(tp, CLIDataclass):
+                continue
+            err = TypeError(
+                f'invalid subcommand field {name!r}, type must be a CLIDataclass or Union thereof'
             )
+            if type_is_union(tp):
+                tp_args = [arg for arg in get_args(tp) if (arg is not type(None))]
+                for arg in tp_args:
+                    if not issubclass_safe(arg, CLIDataclass):
+                        raise err
+                    cmd_name = arg._cli_dataclass_settings().command_name
+                    if cmd_name in names:
+                        raise TypeError(f'duplicate command name {cmd_name!r} in subcommand field {subcommand!r}')
+                    names.add(cmd_name)
+                continue
+            raise err
         # store the name of the subcommand field as a class attribute
         cls.subcommand_field_name = subcommand
 
@@ -419,9 +500,6 @@ class CLIDataclass(DocDataclass):
         Args:
             parser: parser object to update with a new argument
             name: Name of the argument to configure"""
-        cls_name = 'CLIDataclass'
-        def is_nested(tp: type) -> TypeGuard[CLIDataclass]:
-            return issubclass_safe(tp, CLIDataclass)
         kwargs: dict[str, Any] = {}
         fld = cls.__dataclass_fields__[name]  # type: ignore[attr-defined]
         meta = fld.metadata
@@ -440,14 +518,7 @@ class CLIDataclass(DocDataclass):
             tp_args = get_args(tp)
             if issubclass_safe(origin_type, tuple):
                 if tp_args:
-                    tp = tp_args[0]
-                    if (len(tp_args) == 2) and (tp_args[1] is Ellipsis):
-                        nargs: str | int = '*'
-                    elif any(arg is not tp for arg in tp_args[1:]):
-                        raise TypeError(f'arguments to tuple type must all be the same in {cls_name} field')
-                    else:
-                        nargs = len(tp_args)
-                    kwargs['nargs'] = nargs
+                    (tp, kwargs['nargs']) = _get_base_type_and_nargs_for_tuple_type(tp_args)
                 else:
                     action = 'store_const'
                     kwargs['const'] = origin_type()
@@ -455,25 +526,15 @@ class CLIDataclass(DocDataclass):
                 if origin_type in _UNION_TYPES:
                     tp_args = tuple(arg for arg in tp_args if (arg is not type(None)))
                     if (len(tp_args) > 1) and (not settings.subcommand):
-                        raise TypeError(f'union type {tp} not allowed as {cls_name} field except as subcommand')
+                        raise TypeError(f'union type {tp} not allowed as CLIDataclass field except as subcommand')
                 elif issubclass_safe(origin_type, list) or issubclass_safe(origin_type, tuple):
-                    for arg in tp_args:
-                        if is_nested(arg):
-                            if issubclass_safe(origin_type, list):
-                                name = f'list of {arg.__name__}'  # type: ignore[attr-defined]
-                            else:
-                                name = f'tuple with {arg}'
-                            raise ValueError(f'{name} not allowed in {cls_name} parser')
+                    _check_list_or_tuple_field_type(origin_type, tp_args)
                 tp = tp_args[0]
                 if get_origin(tp) == Literal:  # Optional[Literal[...]]: unwrap to Literal[...]
                     tp_args = get_args(tp)
                     origin_type = Literal
                 if origin_type == Literal:  # literal options will become choices
-                    arg_types = {type(arg) for arg in tp_args}
-                    if len(arg_types) == 1:
-                        tp = arg_types.pop()
-                    else:
-                        tp = None  # type: ignore[assignment]
+                    tp = _get_base_type_for_literal(tp_args)  # type: ignore[assignment]
                     kwargs['choices'] = tp_args
                 if issubclass_safe(origin_type, Iterable) and (action == 'store'):
                     kwargs['nargs'] = '*'  # allow multiple arguments by default
@@ -492,7 +553,10 @@ class CLIDataclass(DocDataclass):
             kwargs['default'] = default
         # get the names of the arguments associated with the field
         args = settings.args
-        if args is not None:
+        if args is None:
+            positional = (tp is not bool) and ('default' not in kwargs)
+            args = [fld.name if positional else _field_name_to_arg_name(fld.name)]
+        else:
             if isinstance(args, str):
                 args = [args]
             # argument is positional if it is explicitly given without a leading dash
@@ -500,37 +564,22 @@ class CLIDataclass(DocDataclass):
             if (not positional) and ('default' not in kwargs):
                 # no default available, so make the field a required option
                 kwargs['required'] = True
-        else:
-            positional = (tp is not bool) and ('default' not in kwargs)
-            args = [fld.name if positional else _field_name_to_arg_name(fld.name)]
         if args and (not positional):
-            if 'dest' in meta:  # user explicitly set 'dest' in metadata
-                kwargs['dest'] = meta['dest']
-            else:
-                # store the argument based on the name of the field, and not whatever flag name was provided
-                kwargs['dest'] = fld.name
+            kwargs['dest'] = _get_dest_for_field(fld)
         if settings.required is not None:
             kwargs['required'] = settings.required
         has_default = 'default' in kwargs
         default = kwargs.get('default')
-        if settings.switch:
-            # TODO: move this to __post_dataclass_wrap__
-            if tp is not bool:
-                raise ValueError(f'cannot use switch=True for field {name!r} which is not a bool')
-            if len(name) == 1:
-                raise ValueError(f'cannot use switch=True for field {name!r} with 1-letter name')
         if tp is bool:  # use boolean flag instead of an argument
             _update_argument_kwargs_for_bool_action(kwargs, settings.action, name, default, settings.switch)
         # extract additional items from metadata
-        for key in cls._parser_argument_kwarg_names():
-            if key in meta:
-                kwargs[key] = meta[key]
+        kwargs.update({key: meta[key] for key in cls._parser_argument_kwarg_names() if (key in meta)})
         if kwargs.get('action') in ['count', 'store_const']:
             del kwargs['type']
         field_doc = cls.get_field_doc(name)
         if field_doc and ('help' not in kwargs):
             kwargs['help'] = field_doc
-        # determine if the field show its default in the help string
+        # determine if the field should show its default in the help string
         if cls._cli_dataclass_settings().show_default:
             # include default if there is one, and the flag is not overridden to False at the field level
             show_default = has_default and (settings.show_default is not False)
@@ -548,37 +597,28 @@ class CLIDataclass(DocDataclass):
             # add argument to the group instead of the main parser
             (group_name, is_exclusive) = result
             # get kwargs from nested CLIDataclass
-            group_kwargs = tp._parser_kwargs() if is_nested(tp) else {}
+            group_kwargs = tp._parser_kwargs() if _is_cli_dataclass_type(tp) else {}
             required = kwargs.get('required', False)
             parser = _configure_parser_group(parser, group_name, is_exclusive, required, **group_kwargs)
         if settings.subcommand:
-            # create subparsers for each variant
             assert isinstance(parser, ArgumentParser)
-            dest = cls.subcommand_dest_name
-            required = kwargs.get('required', not has_default)
-            if (not required) and (not has_default):
-                raise ValueError(f'{name!r} field cannot set required=False with no default value')
-            subparsers = parser.add_subparsers(dest=dest, required=required, help=settings.help, metavar=name)
-            tp_args = (tp,) if (origin_type is None) else tp_args  # pyrefly: ignore[unbound-name]
-            for arg in tp_args:
-                assert issubclass_safe(arg, CLIDataclass)
-                descr_brief = arg._parser_description_brief()
-                subparser_kwargs = arg._parser_kwargs()
-                if 'formatter_class' not in subparser_kwargs:
-                    # inherit formatter_class from the parent
-                    subparser_kwargs['formatter_class'] = parser.formatter_class
-                command_name = arg._cli_dataclass_settings().command_name
-                subparser = subparsers.add_parser(command_name, help=descr_brief, **subparser_kwargs)
-                # a subparser inherits the dest variables of its parents but *not* its siblings, so make a copy
-                subparser._dests = set(parser._dests)  # type: ignore[attr-defined]
-                arg.configure_parser(subparser)
+            # create subparsers for each variant
+            _configure_subcommand(
+                tp_args=(tp,) if (origin_type is None) else tp_args,  # pyrefly: ignore[unbound-name]
+                subcommand_dest_name=cls.subcommand_dest_name,
+                name=name,
+                parser=parser,
+                required=kwargs.get('required', not has_default),
+                has_default=has_default,
+                help_str=settings.help,
+            )
             return
-        if is_nested(tp):  # recursively configure a nested CLIDataclass field
+        if _is_cli_dataclass_type(tp):  # recursively configure a nested CLIDataclass field
             tp.configure_parser(parser)
             return
         # error if there are duplicate positional args or dest values
         _deconflict_duplicate_positional_args(parser, positional, args[0])
-        if (dest := kwargs.get('dest')) is not None:  # type: ignore[assignment]
+        if (dest := kwargs.get('dest')) is not None:
             _deconflict_duplicate_dests(parser, dest)
         parser.add_argument(*args, **kwargs)
 

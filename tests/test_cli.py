@@ -1397,18 +1397,15 @@ def test_switch() -> None:
     assert DCTrue.from_cli_args(['--no-flag']) == DCTrue(flag=False)
     assert DCTrue.from_cli_args(['--no-flag', '--flag']) == DCTrue(flag=True)
     assert DCTrue.from_cli_args(['--flag', '--no-flag']) == DCTrue(flag=False)
-    @dataclass
-    class DCStr(CLIDataclass):
-        val: str = field(metadata={'switch': True})
     with pytest.raises(ValueError, match="cannot use switch=True for field 'val' which is not a bool"):
-        _ = DCStr.from_cli_args([])
-    @dataclass
-    class DCSingleChar(CLIDataclass):
-        x: bool = field(metadata={'switch': True})
+        @dataclass
+        class DCStr(CLIDataclass):
+            val: str = field(metadata={'switch': True})
     with pytest.raises(ValueError, match="cannot use switch=True for field 'x' with 1-letter name"):
-        _ = DCSingleChar.from_cli_args([])
-    @dataclass
-    class DCSingleCharStr(CLIDataclass):
-        x: str = field(metadata={'switch': True})
+        @dataclass
+        class DCSingleChar(CLIDataclass):
+            x: bool = field(metadata={'switch': True})
     with pytest.raises(ValueError, match="cannot use switch=True for field 'x' which is not a bool"):
-        _ = DCSingleCharStr.from_cli_args([])
+        @dataclass
+        class DCSingleCharStr(CLIDataclass):
+            x: str = field(metadata={'switch': True})
