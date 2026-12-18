@@ -4,13 +4,6 @@
 
 ## v0.13.0
 
-- `SQLDataclass`
-  - Fully update docs
-    - No more `register`
-    - Primary key (default `_id`)
-      - Note `autoincrement` is set to `auto` so an integer primary key (not a foreign key) gets this by default, link to docs
-    - Relationships
-      - `init=False` required for static type-safety
 - Field type resolution
   - Avoid `field.type` everywhere in favor of `get_type_hints`, to resolve forward refs?
   - Also cache `get_type_hints` call?

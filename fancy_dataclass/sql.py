@@ -163,7 +163,8 @@ class SQLDataclassSettings(MixinSettings):
     - `sql_table_args`: keyword arguments to be passed to the `sqlalchemy.Table` constructor for the class's table,
     can be: 1) dict of keyword args, or 2) tuple of positional args whose last entry can be a dict of keyword args,
     see [Declarative Table Configuration](https://docs.sqlalchemy.org/en/21/orm/declarative_tables.html#declarative-table-configuration)
-    - `sql_auto_primary_key`: if no primary key field is specified, automatically creates one if this is set to a string
+    - `sql_auto_primary_key`: if no primary key field is specified, automatically creates an implicit one if this is set
+    to a string
     - `sql_registry`: a
     [`sqlalchemy.orm.registry`](https://docs.sqlalchemy.org/en/21/orm/mapping_api.html#sqlalchemy.orm.registry) instance
     for mapping the class to a SQL table

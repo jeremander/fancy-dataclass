@@ -539,10 +539,12 @@ class TestPrimaryKey:
         class DCAutoPKNoCollision(SQLDataclass, sql_auto_primary_key='_key'):
             _id: str
         assert get_column_names(DCAutoPKNoCollision) == ['_key', '_id']
+        # explicit primary key takes priority over auto-generated one
         @dataclass
         class DCAutoPKIgnored1(SQLDataclass):
             x: int = field(metadata={'sql_primary_key': True})
         assert get_column_names(DCAutoPKIgnored1) == ['x']
+        # auto-generated primary key shares a name with an explicit one
         @dataclass
         class DCAutoPKIgnored2(SQLDataclass):
             _id: int = field(metadata={'sql_primary_key': True})
