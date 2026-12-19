@@ -542,7 +542,12 @@ class TestDataclassMapping:
         # invalid combination: duplicate field
         with pytest.raises(ValueError, match="duplicate field 'x'"):
             @dataclass
-            class Sub13(DC1, DC3, **(Settings1(x=10) | Settings3(x=30, z=30))):
+            class Sub13Duplicate1(DC1, DC3, **(Settings1(x=10) | Settings3(x=30, z=30))):
+                ...
+        # same as above, but different style of merging kwargs
+        with pytest.raises(TypeError, match="got multiple values for keyword argument 'x'"):
+            @dataclass
+            class Sub13Duplicate2(DC1, DC3, **Settings1(x=10), **Settings3(x=30, z=30)):
                 ...
 
     def test_combine_field_settings(self) -> None:
@@ -605,3 +610,8 @@ class TestDataclassMapping:
             @dataclass
             class Sub13Duplicate2(DC1, DC3):
                 val: int = field(metadata=Settings1(x=10) | Settings3(x=30, z=30))
+        # same as above, but different style of merging kwargs (dict conversion causes silent override instead of error)
+        @dataclass
+        class Sub13Duplicate3(DC1, DC3):
+            val: int = field(metadata={**Settings1(x=10), **Settings3(x=30, z=30)})
+        assert Sub13Duplicate3._field_settings('val', base=DC1) == Settings1(x=30)
