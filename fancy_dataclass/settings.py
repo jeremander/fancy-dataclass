@@ -10,7 +10,7 @@ from fancy_dataclass.utils import DisjointChainMap, _validate_dataclass_field, c
 def _check_duplicate_field(mapping1: Mapping[str, Any], mapping2: Mapping[str, Any]) -> None:
     for name in mapping2:
         if name in mapping1:
-            raise ValueError(f'duplicate field {name!r}')
+            raise TypeError(f'duplicate field {name!r}')
 
 
 class _DataclassFieldValidate:

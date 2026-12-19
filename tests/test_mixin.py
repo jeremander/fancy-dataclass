@@ -486,7 +486,7 @@ class TestDataclassMapping:
         with pytest.raises(KeyError, match="'y'"):
             _ = obj['y']
         assert dict(obj) == {'x': 1}
-        ctx = pytest.raises(ValueError, match="duplicate field 'x'")
+        ctx = pytest.raises(TypeError, match="duplicate field 'x'")
         with ctx:
             _ = obj | obj
         d = {'x': 2}
@@ -540,7 +540,7 @@ class TestDataclassMapping:
         with pytest.raises(TypeError, match='could not get class settings for Sub12, base DC3'):
             _ = Sub12._class_settings(base=DC3)
         # invalid combination: duplicate field
-        with pytest.raises(ValueError, match="duplicate field 'x'"):
+        with pytest.raises(TypeError, match="duplicate field 'x'"):
             @dataclass
             class Sub13Duplicate1(DC1, DC3, **(Settings1(x=10) | Settings3(x=30, z=30))):
                 ...
@@ -606,7 +606,7 @@ class TestDataclassMapping:
             val: int = field(metadata={'x': 100})
         assert Sub13Duplicate1._field_settings('val', base=DC1) == Settings1(x=100)
         assert Sub13Duplicate1._field_settings('val', base=DC3) == Settings3(x=100, z=3)
-        with pytest.raises(ValueError, match="duplicate field 'x'"):
+        with pytest.raises(TypeError, match="duplicate field 'x'"):
             @dataclass
             class Sub13Duplicate2(DC1, DC3):
                 val: int = field(metadata=Settings1(x=10) | Settings3(x=30, z=30))
