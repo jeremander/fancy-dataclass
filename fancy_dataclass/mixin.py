@@ -1,8 +1,10 @@
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from contextlib import suppress
 import dataclasses
 from functools import cache
 from typing import Any, ClassVar, Optional, TypeVar, cast
+import warnings
 from weakref import WeakKeyDictionary
 
 from typing_extensions import Self
@@ -155,18 +157,34 @@ def _get_field_settings_type(cls: type) -> Optional[type[FieldSettings]]:
         raise TypeError(f'{cls.__name__}.__field_settings_type__ should be a subclass of FieldSettings')
     return tp
 
+def _warn_if_field_settings_overlap(cls_name: str, field_settings_types: Iterable[type[FieldSettings]]) -> None:
+    """Issues a warning if there is at least one duplicate field among the given FieldSettings types."""
+    # counts how many times each field setting is used, across the field settings types for all base classes
+    field_settings_ctr = Counter[str]()
+    for stype in field_settings_types:
+        for name in stype.__dataclass_fields__:  # type: ignore[attr-defined]
+            field_settings_ctr[name] += 1
+    duplicate_fields = [name for (name, ctr) in field_settings_ctr.items() if (ctr > 1)]
+    if duplicate_fields:
+        duplicate_fields_str = ', '.join(duplicate_fields)
+        warnings.warn(f'duplicate field settings for class {cls_name!r}: {duplicate_fields_str}', stacklevel=2)
+
 def _configure_field_settings(cls: type['DataclassMixin']) -> None:
     """Sets up a `DataclassMixin`'s field settings (called at dataclass wrap time)."""
     settings_map: WeakKeyDictionary[type, dict[str, FieldSettings]] = WeakKeyDictionary()
     assert check_dataclass(cls)
     fields = list(get_dataclass_fields(cls, include_all=True))
-    for base in [cls] + cls.mro()[::-1]:
+    # unique set of field types (using a dict to preserve ordering)
+    field_settings_types: dict[type[FieldSettings], None] = {}
+    for base in [cls] + cls.mro()[:0:-1]:
         if (stype := _get_field_settings_type(base)) is None:
             continue
+        field_settings_types[stype] = None
         d = {}
         for fld in fields:
             d[fld.name] = stype.from_field(fld)
         settings_map[base] = d
+    _warn_if_field_settings_overlap(cls.__name__, field_settings_types)
     cls.__field_settings_map__ = settings_map  # type: ignore[attr-defined]
 
 
@@ -184,11 +202,17 @@ class DataclassMixin:
     This mixin also provides a [`wrap_dataclass`][fancy_dataclass.mixin.DataclassMixin.wrap_dataclass] decorator which
     can be used to wrap an existing dataclass type into one that provides the mixin's functionality."""
 
+    # class settings type associated with the mixin class
     __settings_type__: ClassVar[Optional[type[MixinSettings]]] = None
+    # default class settings value for the mixin class
     __settings__: ClassVar[Optional[MixinSettings]] = None
+    # keyword args provided as class settings when declaring the subclass
     __settings_kwargs__: ClassVar[Optional[dict[str, Any]]] = None
+    # maps each base class to its class settings
     __settings_map__: ClassVar[WeakKeyDictionary[type, MixinSettings]]
+    # field settings type associated with the mixin class
     __field_settings_type__: ClassVar[Optional[type[FieldSettings]]] = None
+    # maps each base class to a dict from field names to settings
     __field_settings_map__: ClassVar[WeakKeyDictionary[type, dict[str, FieldSettings]]]
 
     @classmethod

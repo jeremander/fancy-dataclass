@@ -6,6 +6,7 @@ from .doc import DocDataclass, DocDataclassFieldSettings, DocDataclassSettings
 from .func import func_dataclass
 from .json import JSONBaseDataclass, JSONDataclass, JSONSerializable
 from .mixin import DataclassMixin
+from .settings import FieldSettings, MixinSettings
 from .sql import SQLDataclass, SQLDataclassFieldSettings, SQLDataclassSettings
 from .subprocess import SubprocessDataclass, SubprocessDataclassFieldSettings, SubprocessDataclassSettings
 from .toml import TOMLDataclass, TOMLDataclassSettings
@@ -30,9 +31,11 @@ __all__ = [
     'DocDataclass',
     'DocDataclassFieldSettings',
     'DocDataclassSettings',
+    'FieldSettings',
     'JSONBaseDataclass',
     'JSONDataclass',
     'JSONSerializable',
+    'MixinSettings',
     'SQLDataclass',
     'SQLDataclassFieldSettings',
     'SQLDataclassSettings',

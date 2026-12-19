@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field
 from typing import ClassVar, Optional
+import warnings
 
 import pytest
 
@@ -594,16 +595,17 @@ class TestDataclassMapping:
             @dataclass
             class Sub12Duplicate2(DC1, DC2):
                 val: int = field(metadata=Settings1(x=10) | Settings2(y=20) | Settings3(x=30, z=30))
-        # classes can combine OK despite duplicate field settings keys
-        # TODO: should we be stricter and forbid field settings with duplicate keys entirely?
-        @dataclass
-        class Sub13(DC1, DC3):
-            val: int
+        # classes can combine OK despite duplicate field settings keys, but it does issue a warning
+        with pytest.warns(UserWarning, match="duplicate field settings for class 'Sub13': x"):
+            @dataclass
+            class Sub13(DC1, DC3):
+                val: int
         assert Sub13._field_settings('val', base=DC1) == Settings1()
         assert Sub13._field_settings('val', base=DC3) == Settings3()
-        @dataclass
-        class Sub13Duplicate1(DC1, DC3):
-            val: int = field(metadata={'x': 100})
+        with pytest.warns(UserWarning, match="duplicate field settings for class 'Sub13Duplicate1': x"):
+            @dataclass
+            class Sub13Duplicate1(DC1, DC3):
+                val: int = field(metadata={'x': 100})
         assert Sub13Duplicate1._field_settings('val', base=DC1) == Settings1(x=100)
         assert Sub13Duplicate1._field_settings('val', base=DC3) == Settings3(x=100, z=3)
         with pytest.raises(TypeError, match="duplicate field 'x'"):
@@ -611,7 +613,19 @@ class TestDataclassMapping:
             class Sub13Duplicate2(DC1, DC3):
                 val: int = field(metadata=Settings1(x=10) | Settings3(x=30, z=30))
         # same as above, but different style of merging kwargs (dict conversion causes silent override instead of error)
-        @dataclass
-        class Sub13Duplicate3(DC1, DC3):
-            val: int = field(metadata={**Settings1(x=10), **Settings3(x=30, z=30)})
+        with pytest.warns(UserWarning, match="duplicate field settings for class 'Sub13Duplicate3': x"):
+            @dataclass
+            class Sub13Duplicate3(DC1, DC3):
+                val: int = field(metadata={**Settings1(x=10), **Settings3(x=30, z=30)})
         assert Sub13Duplicate3._field_settings('val', base=DC1) == Settings1(x=30)
+        # no warning if distinct base classes have the same FieldSettings type
+        @dataclass
+        class DC1Duplicate(DataclassMixin):
+            __field_settings_type__: ClassVar[Optional[type[FieldSettings]]] = Settings1
+        with warnings.catch_warnings():
+            warnings.simplefilter('error')  # error if there is a warning
+            @dataclass
+            class Sub1Duplicate(DC1, DC1Duplicate):
+                val: int = field(metadata=Settings1(x=10))
+            assert Sub1Duplicate._field_settings('val', base=DC1) == Settings1(x=10)
+            assert Sub1Duplicate._field_settings('val', base=DC1Duplicate) == Settings1(x=10)

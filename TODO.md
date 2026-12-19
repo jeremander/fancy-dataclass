@@ -4,7 +4,6 @@
 
 ## v0.13.0
 
-- Should we be stricter and forbid field settings with duplicate keys entirely?
 - Documentation
   - Changelog
 - Try `ty`?
