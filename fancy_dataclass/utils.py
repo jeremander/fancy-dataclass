@@ -174,7 +174,7 @@ class ImmutableChainMap(Mapping[T, V]):
 
 
 class DisjointChainMap(ImmutableChainMap[T, V]):
-    """Subclass of `ImmutableChainMap` which only allows keys of different mappings to be unique."""
+    """Subclass of `ImmutableChainMap` which additonally requires that all keys be unique across mappings."""
 
     def __init__(self, *maps: Mapping[T, V]) -> None:
         """Constructor for `DisjointChainMap`.
@@ -250,9 +250,10 @@ def safe_dict_update(d1: dict[K, V], d2: dict[K, V]) -> None:
 
     Raises:
         ValueError: If any dict keys overlap"""
-    for (key, val) in d2.items():
+    for key in d2:
         if key in d1:
             raise ValueError(f'duplicate key {key!r}')
+    for (key, val) in d2.items():
         d1[key] = val
 
 # TYPE INSPECTION
