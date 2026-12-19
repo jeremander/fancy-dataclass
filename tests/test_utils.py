@@ -15,6 +15,7 @@ from fancy_dataclass.utils import (
     camel_case_to_kebab_case,
     dataclass_field_type,
     get_object_from_fully_qualified_name,
+    get_subclass_with_name,
     get_type_name,
     safe_dict_update,
     snake_case_to_camel_case,
@@ -193,6 +194,18 @@ def test_get_object_from_fully_qualified_name() -> None:
     with pytest.raises(ValueError, match="'thing' is not a fully qualified name"):
         _ = get_object_from_fully_qualified_name('thing')
     assert get_object_from_fully_qualified_name('sys.path') == sys.path
+
+def test_get_subclass_with_name() -> None:
+    """Tests the get_subclass_with_name helper function."""
+    class A:
+        ...
+    class B(A):
+        ...
+    assert get_subclass_with_name(A, 'A') is A
+    assert get_subclass_with_name(A, 'B') is B
+    assert get_subclass_with_name(B, 'B') is B
+    with pytest.raises(ValueError, match='C is not a known subclass of A'):
+        assert get_subclass_with_name(A, 'C') is A
 
 @pytest.mark.parametrize(['name', 'tp'], [
     ('a', int),

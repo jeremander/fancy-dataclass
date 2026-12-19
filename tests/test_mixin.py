@@ -4,7 +4,7 @@ from typing import ClassVar, Optional
 import pytest
 
 from fancy_dataclass.mixin import DataclassMixin
-from fancy_dataclass.settings import FieldSettings, MixinSettings
+from fancy_dataclass.settings import FieldSettings, MixinSettings, _DataclassMapping
 from fancy_dataclass.utils import FieldTypeValidationError
 
 
@@ -469,3 +469,139 @@ class TestDataclassMixin:
             _ = DCWrapped._field_settings('y', base=MyMixin)
         with pytest.raises(TypeError, match='could not get field settings for DC, base DC'):
             _ = DCWrapped._field_settings('x', base=DCWrapped)
+
+
+class TestDataclassMapping:
+    """Tests the _DataclassMapping class."""
+
+    def test_basic(self) -> None:
+        """Tests basic behavior of _DataclassMapping."""
+        @dataclass
+        class DC(_DataclassMapping):
+            x: int
+        obj = DC(1)
+        assert len(obj) == 1
+        assert list(obj) == ['x']
+        assert obj['x'] == 1
+        with pytest.raises(KeyError, match="'y'"):
+            _ = obj['y']
+        assert dict(obj) == {'x': 1}
+        ctx = pytest.raises(ValueError, match="duplicate field 'x'")
+        with ctx:
+            _ = obj | obj
+        d = {'x': 2}
+        with ctx:
+            _ = obj | d
+        with ctx:
+            _ = d | obj
+
+    def test_non_dataclass(self) -> None:
+        """Tests that errors occur if _DataclassMapping is used on a non-dataclass."""
+        class DC(_DataclassMapping):
+            x: int
+        obj = DC()
+        with pytest.raises(AttributeError, match='has no attribute'):
+            _ = len(obj)
+        with pytest.raises(AttributeError, match='has no attribute'):
+            _ = list(obj)
+        with pytest.raises(KeyError, match="'x'"):
+            _ = obj['x']
+
+    def test_combine_class_settings(self) -> None:
+        """Tests the behavior of combining class settings in DataclassMixin inheritance."""
+        @dataclass
+        class Settings1(MixinSettings):
+            x: int = 1
+        @dataclass
+        class Settings2(MixinSettings):
+            y: int = 2
+        @dataclass
+        class Settings3(MixinSettings):
+            x: int = 3
+            z: int = 3
+        @dataclass
+        class DC1(DataclassMixin):
+            __settings_type__: ClassVar[Optional[type[MixinSettings]]] = Settings1
+            __settings__: ClassVar[Optional[MixinSettings]] = Settings1()
+        @dataclass
+        class DC2(DataclassMixin):
+            __settings_type__: ClassVar[Optional[type[MixinSettings]]] = Settings2
+            __settings__: ClassVar[Optional[MixinSettings]] = Settings2()
+        @dataclass
+        class DC3(DataclassMixin):
+            __settings_type__: ClassVar[Optional[type[MixinSettings]]] = Settings3
+            __settings__: ClassVar[Optional[MixinSettings]] = Settings3()
+        # valid combination: fields are disjoint
+        @dataclass
+        class Sub12(DC1, DC2, **(Settings1(x=10) | Settings2(y=20))):
+            ...
+        assert Sub12._class_settings(base=DC1) == Settings1(x=10)
+        assert Sub12._class_settings(base=DC2) == Settings2(y=20)
+        with pytest.raises(TypeError, match='could not get class settings for Sub12, base DC3'):
+            _ = Sub12._class_settings(base=DC3)
+        # invalid combination: duplicate field
+        with pytest.raises(ValueError, match="duplicate field 'x'"):
+            @dataclass
+            class Sub13(DC1, DC3, **(Settings1(x=10) | Settings3(x=30, z=30))):
+                ...
+
+    def test_combine_field_settings(self) -> None:
+        """Tests the behavior of combining field settings in DataclassMixin inheritance."""
+        @dataclass
+        class Settings1(FieldSettings):
+            x: int = 1
+        @dataclass
+        class Settings2(FieldSettings):
+            y: int = 2
+        @dataclass
+        class Settings3(FieldSettings):
+            x: int = 3
+            z: int = 3
+        @dataclass
+        class DC1(DataclassMixin):
+            __field_settings_type__: ClassVar[Optional[type[FieldSettings]]] = Settings1
+        @dataclass
+        class DC2(DataclassMixin):
+            __field_settings_type__: ClassVar[Optional[type[FieldSettings]]] = Settings2
+        @dataclass
+        class DC3(DataclassMixin):
+            __field_settings_type__: ClassVar[Optional[type[FieldSettings]]] = Settings3
+        # valid metadata: fields are disjoint
+        @dataclass
+        class Sub12(DC1, DC2):
+            val: int = field(metadata=Settings1(x=10) | Settings2(y=20))
+        assert Sub12._field_settings('val', base=DC1) == Settings1(x=10)
+        assert Sub12._field_settings('val', base=DC2) == Settings2(y=20)
+        with pytest.raises(TypeError, match='could not get field settings for Sub12, base DC3'):
+            _ = Sub12._field_settings('val', base=DC3)
+        # extraneous metadata keys are OK
+        @dataclass
+        class Sub12Extra(DC1, DC2):
+            val: int = field(metadata=Settings1(x=10) | Settings2(y=20) | {'z': 30})
+        assert Sub12Extra._field_settings('val', base=DC1) == Settings1(x=10)
+        assert Sub12Extra._field_settings('val', base=DC2) == Settings2(y=20)
+        # invalid metadata: duplicate key
+        with pytest.raises(ValueError, match="duplicate key 'x'"):
+            @dataclass
+            class Sub12Duplicate1(DC1, DC2):
+                val: int = field(metadata=Settings1(x=10) | Settings2(y=20) | {'x': 30})
+        with pytest.raises(ValueError, match="duplicate key 'x'"):
+            @dataclass
+            class Sub12Duplicate2(DC1, DC2):
+                val: int = field(metadata=Settings1(x=10) | Settings2(y=20) | Settings3(x=30, z=30))
+        # classes can combine OK despite duplicate field settings keys
+        # TODO: should we be stricter and forbid field settings with duplicate keys entirely?
+        @dataclass
+        class Sub13(DC1, DC3):
+            val: int
+        assert Sub13._field_settings('val', base=DC1) == Settings1()
+        assert Sub13._field_settings('val', base=DC3) == Settings3()
+        @dataclass
+        class Sub13Duplicate1(DC1, DC3):
+            val: int = field(metadata={'x': 100})
+        assert Sub13Duplicate1._field_settings('val', base=DC1) == Settings1(x=100)
+        assert Sub13Duplicate1._field_settings('val', base=DC3) == Settings3(x=100, z=3)
+        with pytest.raises(ValueError, match="duplicate field 'x'"):
+            @dataclass
+            class Sub13Duplicate2(DC1, DC3):
+                val: int = field(metadata=Settings1(x=10) | Settings3(x=30, z=30))
