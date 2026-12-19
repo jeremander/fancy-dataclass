@@ -7,6 +7,8 @@ import pytest
 from typing_extensions import Never
 
 from fancy_dataclass.utils import (
+    DisjointChainMap,
+    ImmutableChainMap,
     TypeLike,
     TypeValidationError,
     _check_type,
@@ -14,6 +16,7 @@ from fancy_dataclass.utils import (
     camel_case_to_kebab_case,
     dataclass_field_type,
     get_type_name,
+    safe_dict_update,
     snake_case_to_camel_case,
     type_is_optional,
 )
@@ -88,6 +91,17 @@ def test_snake_case_to_camel_case(snake: str, camel: str) -> None:
 def test_camel_case_to_kebab_case(camel: str, kebab: str) -> None:
     """Tests conversion of camel case to kebab case."""
     assert camel_case_to_kebab_case(camel) == kebab
+
+def test_safe_dict_update() -> None:
+    """Tests the safe_dict_update function."""
+    d: dict[str, int] = {}
+    safe_dict_update(d, {'a': 1})
+    assert d == {'a': 1}
+    for d2 in [{'a': 1}, {'a': 2}, {'b': 1, 'a': 2}]:
+        with pytest.raises(ValueError, match="duplicate key 'a'"):
+            safe_dict_update(d, d2)
+    safe_dict_update(d, {'b': 2})
+    assert d == {'a': 1, 'b': 2}
 
 @pytest.mark.parametrize(['tp', 'name'], [
     (int, 'int'),
@@ -229,3 +243,95 @@ def test_dataclass_field_type_invalid() -> None:
     assert str(dataclass_field_type(DC, 'a')) == "typing.Optional[ForwardRef('fake')]"
     with pytest.raises(AttributeError, match="type .*DC has no dataclass field 'b'"):
         _ = dataclass_field_type(DC, 'b')
+
+
+class TestImmutableChainMap:
+    """Tests the ImmutableChainMap class."""
+
+    @pytest.mark.parametrize('cls', [ImmutableChainMap, DisjointChainMap])
+    def test_empty_map(self, cls: type[ImmutableChainMap[Any, Any]]) -> None:
+        """Tests the empty map."""
+        obj = cls()
+        with pytest.raises(KeyError, match="'a'"):
+            _ = obj['a']
+        assert obj.get('a') is None
+        assert len(obj) == 0
+        assert list(obj) == []
+        assert dict(obj) == {}
+        assert list(obj.items()) == []
+        assert str(obj) == f'{cls.__name__}({{}})'
+        assert obj == {}
+        assert {} == obj
+        assert isinstance(obj | obj, cls)
+        assert obj | obj == obj
+        assert isinstance(obj | {}, cls)
+        assert obj | {} == obj
+        assert isinstance({} | obj, cls)
+        assert {} | obj == obj
+        d = {'a': 1}
+        assert isinstance(obj | d, cls)
+        assert obj | d == d
+        assert isinstance(d | obj, cls)
+        assert d | obj == d
+
+    @pytest.mark.parametrize('cls', [ImmutableChainMap, DisjointChainMap])
+    def test_disjoint_maps(self, cls: type[ImmutableChainMap[Any, Any]]) -> None:
+        """Tests disjoint nonempty maps."""
+        obj = cls({'a': 1}, {'b': 2})
+        assert obj['a'] == 1
+        assert obj['b'] == 2
+        with pytest.raises(KeyError, match="'c'"):
+            _ = obj['c']
+        assert obj.get('c') is None
+        assert len(obj) == 2
+        assert list(obj) == ['a', 'b']
+        assert dict(obj) == {'a': 1, 'b': 2}
+        assert list(obj.items()) == [('a', 1), ('b', 2)]
+        assert str(obj) == f"{cls.__name__}({{'a': 1, 'b': 2}})"
+        assert obj == {'a': 1, 'b': 2}
+        obj2 = obj | {'c': 3}
+        assert isinstance(obj2, cls)
+        assert len(obj2._mappings) == 3
+        assert len(obj2) == 3
+        assert obj2 == {'a': 1, 'b': 2, 'c': 3}
+
+    @pytest.mark.parametrize('cls', [ImmutableChainMap, DisjointChainMap])
+    def test_nondisjoint_maps(self, cls: type[ImmutableChainMap[Any, Any]]) -> None:
+        """Tests nondisjoint maps."""
+        duplicate_ctx = pytest.raises(ValueError, match="duplicate key 'a'")
+        if cls is DisjointChainMap:
+            with duplicate_ctx:
+                _ = cls({'a': 1}, {'a': 2})
+        else:
+            obj = cls({'a': 1}, {'a': 2})
+            assert len(obj._mappings) == 2
+            assert obj['a'] == 1
+            assert len(obj) == 1
+            assert list(obj) == ['a']
+            assert dict(obj) == {'a': 1}
+            assert str(obj) == f"{cls.__name__}({{'a': 1}})"
+            obj2 = obj | obj
+            assert isinstance(obj2, cls)
+            assert len(obj2) == 1
+            assert obj2 == {'a': 1}
+            assert len(obj2._mappings) == 4
+        obj = cls({'a': 1})
+        assert obj | {} == obj
+        assert {} | obj == obj
+        assert obj | {'b': 2} == {'a': 1, 'b': 2}
+        assert {'b': 2} | obj == {'a': 1, 'b': 2}
+        example_nondisjoint = [obj, {'a': 2}, {'a': 1}, {'b': 1, 'a': 2}]
+        if cls is DisjointChainMap:
+            # invalid unions
+            for obj2 in example_nondisjoint:
+                with duplicate_ctx:
+                    _ = obj | obj2
+                with duplicate_ctx:
+                    _ = obj2 | obj
+        else:
+            assert obj | obj == obj
+            assert dict(obj | {'a': 2}) == {'a': 1}
+            assert dict({'a': 2} | obj) == {'a': 2}
+            assert dict(obj | {'a': 1}) == {'a': 1}
+            assert dict(obj | {'b': 1, 'a': 2}) == {'a': 1, 'b': 1}
+            assert dict({'b': 1, 'a': 2} | obj) == {'a': 2, 'b': 1}
