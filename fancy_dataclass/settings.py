@@ -7,6 +7,12 @@ from typing_extensions import Self, override
 from fancy_dataclass.utils import DisjointChainMap, _validate_dataclass_field, check_dataclass
 
 
+def _check_duplicate_field(mapping1: Mapping[str, Any], mapping2: Mapping[str, Any]) -> None:
+    for name in mapping2:
+        if name in mapping1:
+            raise ValueError(f'duplicate field {name!r}')
+
+
 class _DataclassFieldValidate:
     """Mixin class for a dataclass which, in __post_init__, performs runtime type-checking on all field values."""
 
@@ -37,12 +43,11 @@ class _DataclassMapping(Mapping[str, Any]):
     def __or__(self, other: Mapping[str, Any]) -> DisjointChainMap[str, Any]:
         """Combines this mapping with another, returning an immutable view of their union mapping.
         If any keys overlap, raises a ValueError."""
-        for name in other:
-            if name in self:
-                raise ValueError(f'duplicate field {name!r}')
+        _check_duplicate_field(self, other)
         return DisjointChainMap(self) | other
 
     def __ror__(self, other: Mapping[str, Any]) -> DisjointChainMap[str, Any]:
+        _check_duplicate_field(self, other)
         return other | DisjointChainMap(self)
 
 
