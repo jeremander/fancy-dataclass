@@ -4,8 +4,7 @@
 
 ## v0.13.0
 
-- Make field settings a `Mapping`, combinable with `|` to get more type safety for settings
-  - Make the class and field settings types be more publicly available attributes on the dataclass type itself? Remove dunders?
+- Should we be stricter and forbid field settings with duplicate keys entirely?
 - Documentation
   - Changelog
 - Try `ty`?

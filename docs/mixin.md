@@ -63,6 +63,10 @@ DictDataclass.__settings__
 To override the default settings on a custom subclass, pass extra keyword arguments when inheriting from the mixin, e.g.
 
 ```python
+from dataclasses import dataclass
+
+from fancy_dataclass import DictDataclass
+
 @dataclass
 class MyDataclass(DictDataclass, suppress_defaults=False):
     ...
@@ -71,13 +75,17 @@ MyDataclass._dict_dataclass_settings()
 # DictDataclassSettings(suppress_defaults=False, suppress_none=False, store_type='off', flatten=False, allow_extra_fields=True)
 ```
 
-You can pass such keyword arguments even when inheriting from *multiple* mixin classes, provided there are no field name collisions among the different settings types.
+You can pass such keyword arguments even when inheriting from *multiple* mixin classes. See [Multiple Inheritance](#multiple-inheritance).
 
 ## Field Settings
 
 Whereas class settings affect the behavior of the whole class, field settings are attached to each individual dataclass *field*. The field settings type associated with a base mixin class can be found in its `__field_settings__` attribute. To override the default settings for a field, simply specify them as part of the `metadata` of the `field` constructor for that field. For example:
 
 ```python
+from dataclasses import dataclass, field
+
+from fancy_dataclass import JSONDataclass
+
 @dataclass
 class Circle(JSONDataclass):
     radius: float = field(
@@ -87,3 +95,78 @@ class Circle(JSONDataclass):
 ```
 
 This will cause the `radius` field to be suppressed when serializing a `Circle` to JSON when its value equals the default.
+
+## Multiple Inheritance
+
+It is often useful to inherit from multiple mixin classes to enhance a dataclass with multiple behaviors. Here is an example of using both [`DictDataclass`](dict.md) for dict conversion and [`CLIDataclass`](cli.md) for CLI argument parsing.
+
+```python
+from dataclasses import dataclass, field
+from typing import Optional
+
+from fancy_dataclass import CLIDataclass, DictDataclass
+
+@dataclass
+class User(
+    # inherit from multiple mixin classes
+    DictDataclass,
+    CLIDataclass,
+    # setting for DictDataclass
+    suppress_defaults=False,
+    # settings for CLIDataclass
+    help_descr='User info.',
+    show_default=True,
+):
+    # field definitions
+    name: str = 'Jane Doe'
+    age: Optional[int] = field(
+        default=35,
+        metadata={
+            'suppress_none': True,  # setting for DictDataclass
+            'show_default': False,  # setting for CLIDataclass
+        }
+    )
+```
+
+In this example, we customize class settings and field settings for both mixin classes. This works as long as there are no name collisions between the settings type fields (in this case, there aren't).
+
+If you want to do the same thing in a more type-safe way, you can use explicit settings types instead. This library follows the naming convention that for every mixin class, say, `MixinDataclass`, the associated class settings type (if it exists) will be `MixinDataclassSettings`, and the field settings type will be `MixinDataclassFieldSettings`. The settings types also behave similarly to Python `dict`s, so they can be unpacked with `**` and combined with `|`. The settings types defined in `fancy_dataclass`, like the mixin types, are importable from the top-level `fancy_dataclass` package.
+
+Here is a revised version of the `User` example above using explicit settings types:
+
+```python
+from dataclasses import dataclass, field
+from typing import Optional
+
+from fancy_dataclass import (
+    CLIDataclass,
+    CLIDataclassFieldSettings,
+    CLIDataclassSettings,
+    DictDataclass,
+    DictDataclassFieldSettings,
+    DictDataclassSettings,
+)
+
+dict_class_settings = DictDataclassSettings(suppress_defaults=False)
+cli_class_settings = CLIDataclassSettings(help_descr='User info', show_default=True)
+dict_age_settings = DictDataclassFieldSettings(suppress_none=True)
+cli_age_settings = CLIDataclassFieldSettings(show_default=False)
+
+@dataclass
+class User(
+    # inherit from multiple mixin classes
+    DictDataclass,
+    CLIDataclass,
+    # combine class settings together
+    **(dict_class_settings | cli_class_settings),
+):
+    # field definitions
+    name: str = 'Jane Doe'
+    age: Optional[int] = field(
+        default=35,
+        # combine field settings together
+        metadata=dict_age_settings | cli_age_settings,
+    )
+```
+
+While this style is much more verbose, it significantly improves the ability for static type-checkers like [`mypy`](https://mypy.readthedocs.io/en/stable/) to warn about incorrect settings types, typos in the field names, and the like.
