@@ -1,6 +1,5 @@
 """Various utility functions and classes."""
 
-import collections.abc
 from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence
 from contextlib import suppress
 import dataclasses
@@ -379,30 +378,6 @@ def issubclass_safe(type1: TypeLike, type2: type) -> bool:
     except TypeError:
         return False
 
-def _is_subtype(tp1: type, tp2: type) -> bool:
-    """Checks if one type is a subtype of the other.
-
-    This attempts to be somewhat more flexible than `issubclass` in that it will handle compound types
-    like `list[...]`."""
-    # TODO: make this more complete
-    if tp2 is Any:
-        return True
-    origin1 = _get_origin_cached(tp1)
-    origin2 = _get_origin_cached(tp2)
-    if origin1 in _UNION_TYPES:
-        return all(_is_subtype(arg, tp2) for arg in get_args(tp1))
-    if origin2 in _UNION_TYPES:
-        return any(_is_subtype(tp1, arg) for arg in get_args(tp2))
-    if origin2 in [list, collections.abc.Sequence, ClassVar]:
-        return (origin1 == origin2) and _is_subtype(get_args(tp1)[0], get_args(tp2)[0])
-    if origin2 is dict:
-        if origin1 == origin2:
-            (key_type1, val_type1) = get_args(tp1)
-            (key_type2, val_type2) = get_args(tp2)
-            return _is_subtype(key_type1, key_type2) and _is_subtype(val_type1, val_type2)
-        return False
-    return issubclass_safe(tp1, tp2)  # fallback
-
 def _check_type(obj: Any, tp: TypeLike) -> None:
     """Checks if the given object conforms to the given type, raising a TypeError if not."""
     # Currently Never is not handled properly by typeguard, so handle it specially.
@@ -490,16 +465,6 @@ def check_dataclass(cls: type) -> TypeGuard[DataclassType]:
     if not is_dataclass(cls):
         raise TypeError(f'{cls.__name__} is not a dataclass')
     return True
-
-def is_dataclass_type(cls: type) -> TypeGuard[DataclassType]:
-    """Returns True if the given type is a dataclass.
-
-    Args:
-        cls: A Python type
-
-    Returns:
-        True if `cls` is a dataclass"""
-    return is_dataclass(cls)
 
 def get_dataclass_fields(obj: type | object, include_all: bool = False) -> tuple[Field, ...]:  # type: ignore[type-arg]
     """Variant of `dataclasses.fields` which can optionally include ClassVars and InitVars.
@@ -595,8 +560,6 @@ def _validate_dataclass_field_cached(
     is_default: bool,
 ) -> Callable[[Any], None]:
     tp = get_args(field_type)[0] if type_is_classvar(field_type) else field_type
-    if isinstance(tp, str):
-        tp = eval_type_str(tp)
     def _validate(value: Any) -> None:
         try:
             _check_type(value, tp)

@@ -1,7 +1,7 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
 from types import NoneType
-from typing import Annotated, Any, ClassVar, Literal, Optional, TypedDict, Union
+from typing import Annotated, Any, ClassVar, Literal, Optional, TypedDict
 
 import pytest
 from typing_extensions import Never
@@ -12,9 +12,9 @@ from fancy_dataclass.utils import (
     TypeLike,
     TypeValidationError,
     _check_type,
-    _is_subtype,
     camel_case_to_kebab_case,
     dataclass_field_type,
+    get_object_from_fully_qualified_name,
     get_type_name,
     safe_dict_update,
     snake_case_to_camel_case,
@@ -139,43 +139,6 @@ def test_type_is_optional(tp: Any, is_optional: bool) -> None:
     """Tests the type_is_optional function."""
     assert type_is_optional(tp) == is_optional
 
-@pytest.mark.parametrize(['tp1', 'tp2', 'output'], [
-    (int, int, True),
-    (str, str, True),
-    (int, str, False),
-    (float, int, False),
-    (int, float, False),
-    (bool, int, True),
-    (Optional[int], int, False),
-    (int, Optional[int], True),
-    (Optional[int], Optional[int], True),
-    (Optional[int], Optional[float], False),
-    (int | str, int, False),
-    (Union[int, str], int, False),
-    (int, int | str, True),
-    (int, Union[int, str], True),
-    (int | str, int | str, True),
-    (Union[int, str], Union[int, str], True),
-    (int | str | float, int | str, False),
-    (int | str, int | str | float, True),
-    (int, int | None, True),
-    (None, Optional[int], False),
-    (NoneType, Optional[int], True),
-    (Sequence[str], Sequence[str], True),
-    (Sequence[int], Sequence[str], False),
-    (list[str], list[str], True),
-    (list[int], list[str], False),
-    (dict[int, str], dict[int, str], True),
-    (dict[int, str], dict[int, int], False),
-    (dict[bool, str], dict[int, str], True),
-    (ClassVar[int], ClassVar[int], True),
-    (ClassVar[bool], ClassVar[int], True),
-    (ClassVar[int], ClassVar[str], False),
-])
-def test_check_is_subtype(tp1: Any, tp2: Any, output: bool) -> None:
-    """Tests the _is_subtype helper function."""
-    assert _is_subtype(tp1, tp2) is output
-
 @pytest.mark.parametrize(['obj', 'tp', 'output'], [
     (1, int, True),
     ('a', int, False),
@@ -223,6 +186,13 @@ def test_check_is_subtype(tp1: Any, tp2: Any, output: bool) -> None:
 def test_check_type(obj: Any, tp: Any, output: bool) -> None:
     """Tests the _check_type helper function."""
     assert _check_type_ok(obj, tp) is output
+
+def test_get_object_from_fully_qualified_name() -> None:
+    """Tests the get_object_from_fully_qualified_name helper function."""
+    import sys
+    with pytest.raises(ValueError, match="'thing' is not a fully qualified name"):
+        _ = get_object_from_fully_qualified_name('thing')
+    assert get_object_from_fully_qualified_name('sys.path') == sys.path
 
 @pytest.mark.parametrize(['name', 'tp'], [
     ('a', int),
