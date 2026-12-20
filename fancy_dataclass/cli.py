@@ -522,7 +522,7 @@ class CLIDataclass(DocDataclass):
         Subclasses may override this method to implement custom behavior.
 
         Args:
-            parser: parser object to update with a new argument
+            parser: Parser object to update with a new argument
             name: Name of the argument to configure"""
         kwargs: dict[str, Any] = {}
         fld = cls.__dataclass_fields__[name]  # type: ignore[attr-defined]

@@ -224,8 +224,8 @@ class VersionedDataclass(DictDataclass):
         return _VERSIONED_DATACLASS_REGISTRY.get_class(cls.__name__, version=version)
 
     @override
-    def _to_dict(self, full: bool) -> AnyDict:
-        d = super()._to_dict(full)
+    def _to_dict(self, **kwargs: Any) -> AnyDict:
+        d = super()._to_dict(**kwargs)
         d.pop('version', None)
         if self._versioned_dataclass_settings().suppress_version:
             return d

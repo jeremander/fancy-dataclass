@@ -50,6 +50,12 @@ class _DataclassMapping(Mapping[str, Any]):
         _check_duplicate_field(self, other)
         return other | DisjointChainMap(self)
 
+    def override_with(self, **kwargs: Any) -> Self:
+        """Returns a new object replacing fields with the given keyword arguments.
+        If any keyword argument is not a field name, raises a `TypeError`."""
+        kwargs = {**self, **kwargs}
+        return type(self)(**kwargs)
+
 
 class MixinSettings(_DataclassFieldValidate, _DataclassMapping):
     """Base class for settings to be associated with `fancy_dataclass` mixins.

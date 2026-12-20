@@ -92,7 +92,13 @@ def test_to_dict_extra_kwargs(full: bool, include_extra: bool) -> None:
     kwargs = {'full': full}
     if include_extra:
         kwargs['fake'] = True
-    assert obj.to_dict(**kwargs) == d
+        with pytest.raises(
+            TypeError,
+            match=re.escape("DictDataclassSettings.__init__() got an unexpected keyword argument 'fake'"),
+        ):
+            _ = obj.to_dict(**kwargs)
+    else:
+        assert obj.to_dict(**kwargs) == d
 
 def test_init_var() -> None:
     """Tests that InitVar fields are suppressed from the dict."""
@@ -845,3 +851,24 @@ def test_validate_inherit(parent_validate: Any, child_validate: Any) -> None:
         child_validate = parent_validate
     settings2 = DC2._class_settings(base=ValidatedDataclass)
     assert settings2 == ValidatedDataclassSettings(validate=child_validate)
+
+def test_to_dict_override_class_settings() -> None:
+    """Tests overriding class settings in to_dict."""
+    @dataclass
+    class DC(DictDataclass):
+        x: Optional[int] = None
+    obj = DC()
+    assert obj.to_dict() == {}
+    assert obj.to_dict(full=True) == {'x': None}
+    assert obj.to_dict(suppress_defaults=False) == {'x': None}
+    assert obj.to_dict(suppress_none=True) == {}
+    assert obj.to_dict(suppress_defaults=False, suppress_none=True) == {}
+    assert obj.to_dict(suppress_defaults=False, suppress_none=False) == {'x': None}
+    assert obj.to_dict(full=False, suppress_defaults=False, suppress_none=False) == {'x': None}
+    assert obj.to_dict(store_type='name') == {'type': 'DC'}
+    assert obj.to_dict(full=True, store_type='name') == {'type': 'DC', 'x': None}
+    with pytest.raises(
+        TypeError,
+        match=re.escape("DictDataclassSettings.__init__() got an unexpected keyword argument 'fake'"),
+    ):
+        _ = obj.to_dict(fake=True)
