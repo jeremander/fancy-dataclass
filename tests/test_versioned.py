@@ -422,6 +422,7 @@ def test_migrate() -> None:
     A5 = A
     a5 = A()
     for obj in [a1, a2, a4]:
+        assert isinstance(obj, VersionedDataclass)
         assert isinstance(obj.migrate(version=5), A5)
         assert obj.migrate(version=5) == a5
         with pytest.raises(MissingRequiredFieldError, match="'x' field is required"):

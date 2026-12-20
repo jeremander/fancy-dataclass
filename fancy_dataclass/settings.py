@@ -34,7 +34,8 @@ class _DataclassMapping(Mapping[str, Any]):
 
     @override
     def __iter__(self) -> Iterator[str]:
-        return iter(self.__dataclass_fields__)  # type: ignore[attr-defined]
+        assert is_dataclass(self)
+        return iter(self.__dataclass_fields__)
 
     @override
     def __len__(self) -> int:

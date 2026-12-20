@@ -65,11 +65,11 @@ pre-publish = [
 [tool.hatch.envs.lint]
 dependencies = [
   "marshmallow >= 4.0",
-  "mypy >= 2.4",
+  "mypy >= 2.5",
   "numpy",
   "pydantic >= 2.12",
   "py-gadzooks >= 0.2.9",
-  "pyrefly >= 1.4",
+  "pyrefly >= 1.5.3",
   "pytest",
   "pytest-benchmark",
   "ruff >= 0.16",

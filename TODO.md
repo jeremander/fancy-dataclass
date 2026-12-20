@@ -4,9 +4,8 @@
 
 ## v0.13.0
 
-- Documentation
-  - Changelog
 - Try `ty`?
+- Changelog
 
 ## Future
 

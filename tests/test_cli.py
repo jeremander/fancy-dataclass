@@ -34,9 +34,9 @@ def patch_get_parser_kwargs() -> Iterator[None]:
     else:
         with pytest.MonkeyPatch.context() as mp:
             orig_get_parser_kwargs = CLIDataclassSettings._get_parser_kwargs
-            def _get_parser_kwargs(cls) -> dict[str, Any]:
+            def _get_parser_kwargs(obj: CLIDataclassSettings) -> dict[str, Any]:
                 return {
-                    **orig_get_parser_kwargs(cls),
+                    **orig_get_parser_kwargs(obj),
                     'color': False,
                 }
             mp.setattr(CLIDataclassSettings, '_get_parser_kwargs', _get_parser_kwargs)

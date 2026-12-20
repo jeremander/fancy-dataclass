@@ -27,7 +27,7 @@ _orig_process_class = dataclasses._process_class  # type: ignore[attr-defined]
 def _process_class(cls: type, *args: Any) -> type:
     """Overrides `dataclasses._process_class` to activate a special `__post_dataclass_wrap__` classmethod after the
     `dataclasses.dataclass` decorator wraps a class."""
-    cls = _orig_process_class(cls, *args)
+    cls = cast(type, _orig_process_class(cls, *args))
     if issubclass(cls, DataclassMixin):
         cls.__post_dataclass_wrap__()
     return cls
