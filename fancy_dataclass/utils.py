@@ -9,6 +9,7 @@ import importlib
 import inspect
 from pathlib import Path
 import re
+import sys
 import types
 from typing import (
     IO,
@@ -34,6 +35,12 @@ from typing_extensions import Never, Self, _AnnotatedAlias, override
 
 if TYPE_CHECKING:
     from _typeshed import DataclassInstance
+
+if sys.version_info >= (3, 14):
+    import annotationlib  # novermin
+else:
+    import typing_extensions
+    annotationlib = typing_extensions
 
 
 T = TypeVar('T')
@@ -512,7 +519,8 @@ def _get_all_annotations(cls: type) -> dict[str, Any]:
     return {
         name: _strip_annotated_type(field_type)
         for tp in cls.mro()[::-1]
-        for (name, field_type) in getattr(tp, '__annotations__', {}).items()
+        for (name, field_type)
+        in annotationlib.get_annotations(tp, format=annotationlib.Format.FORWARDREF).items()  # novermin
     }
 
 def _get_all_stack_variables() -> dict[str, Any]:

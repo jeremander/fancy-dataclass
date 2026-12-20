@@ -40,6 +40,9 @@ from fancy_dataclass.utils import (
 T = TypeVar('T')
 ArgParser = ArgumentParser | _ArgumentGroup
 
+# valid keyword arguments for ArgumentParser.add_argument that will be extracted from field metadata
+_ADD_ARGUMENT_KWARG_NAMES = {'action', 'nargs', 'const', 'choices', 'help', 'metavar', 'deprecated'}
+
 # valid keyword arguments (other than title) for ArgumentParser.add_argument_group
 _ADD_ARGUMENT_GROUP_KWARG_NAMES = {'description', 'argument_default', 'conflict_handler'}
 
@@ -471,14 +474,6 @@ class CLIDataclass(DocDataclass):
         return kwargs
 
     @classmethod
-    def _parser_argument_kwarg_names(cls) -> list[str]:
-        """Gets keyword argument names that will be passed when adding arguments to the argument parser.
-
-        Returns:
-            Keyword argument names passed when adding arguments to the parser"""
-        return ['action', 'nargs', 'const', 'choices', 'help', 'metavar']
-
-    @classmethod
     def _new_parser(cls) -> ArgumentParser:
         """Constructs a new top-level argument parser..
 
@@ -573,7 +568,7 @@ class CLIDataclass(DocDataclass):
         if tp is bool:  # use boolean flag instead of an argument
             _update_argument_kwargs_for_bool_action(kwargs, settings.action, name, default, settings.switch)
         # extract additional items from metadata
-        kwargs.update({key: meta[key] for key in cls._parser_argument_kwarg_names() if (key in meta)})
+        kwargs.update({key: meta[key] for key in _ADD_ARGUMENT_KWARG_NAMES if (key in meta)})
         if kwargs.get('action') in ['count', 'store_const']:
             del kwargs['type']
         field_doc = cls.get_field_doc(name)
