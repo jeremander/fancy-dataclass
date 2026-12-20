@@ -28,6 +28,7 @@ from fancy_dataclass.utils import (
     check_dataclass,
     fully_qualified_class_name,
     get_dataclass_fields,
+    get_default_field_value,
     issubclass_safe,
     obj_class_name,
     type_is_classvar,
@@ -115,6 +116,35 @@ class DictDataclassFieldSettings(FieldSettings):
     suppress_none: Optional[bool] = None
     alias: Optional[str] = None
     flatten: Optional[bool] = None
+
+
+def _should_suppress_dict_value(
+    class_settings: DictDataclassSettings,
+    fld_settings: DictDataclassFieldSettings,
+    fld: Field[Any],
+    val: Any,
+    full: bool,
+) -> bool:
+    if full or (fld_settings.suppress is not None):
+        return False
+    # suppress None if field specifies it (falling back on class setting)
+    if (
+        (val is None) and
+        (class_settings.suppress_none if (fld_settings.suppress_none is None) else fld_settings.suppress_none)
+    ):
+        return True
+    # suppress default if field specifies it (falling back on class setting)
+    suppress_defaults = (
+        class_settings.suppress_defaults
+        if (fld_settings.suppress_default is None)
+        else fld_settings.suppress_default
+    )
+    if suppress_defaults and ((default := get_default_field_value(fld)) is not dataclasses.MISSING):
+        # suppress values that match the default
+        with suppress(ValueError):  # some types may fail to compare
+            if val == default:
+                return True
+    return False
 
 
 ##########
@@ -224,11 +254,9 @@ class DictDataclass(ValidatedDataclass, validate=True):
             case _:
                 return cls._to_dict_value_basic(val)
 
-    def _to_dict(self, full: bool) -> AnyDict:  # noqa: C901
+    def _to_dict(self, full: bool) -> AnyDict:
         d = self._dict_init()
         cls_settings = self._dict_dataclass_settings()
-        class_suppress_none = cls_settings.suppress_none
-        class_suppress_defaults = cls_settings.suppress_defaults
         flattened_field_names = self._get_flattened_field_names()
         for fld in get_dataclass_fields(self, include_all=True):
             name = fld.name
@@ -240,26 +268,8 @@ class DictDataclass(ValidatedDataclass, validate=True):
             if should_suppress:
                 continue
             val = getattr(self, name)
-            if (not full) and (fld_settings.suppress is None):
-                # suppress None if field specifies it (falling back on class setting)
-                if (
-                    (val is None) and
-                    (class_suppress_none if (fld_settings.suppress_none is None) else fld_settings.suppress_none)
-                ):
-                    continue
-                # suppress default if field specifies it (falling back on class setting)
-                suppress_defaults = (
-                    class_suppress_defaults
-                    if (fld_settings.suppress_default is None)
-                    else fld_settings.suppress_default
-                )
-                if suppress_defaults:
-                    # suppress values that match the default
-                    with suppress(ValueError):  # some types may fail to compare
-                        if val == fld.default:
-                            continue
-                        if (fld.default_factory is not dataclasses.MISSING) and (val == fld.default_factory()):
-                            continue
+            if _should_suppress_dict_value(cls_settings, fld_settings, fld, val, full):
+                continue
             if name in flattened_field_names:
                 d2 = val._to_dict(full)
                 if 'type' in d2:
