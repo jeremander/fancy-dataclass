@@ -18,6 +18,14 @@ Types of changes:
 
 ## [0.13.0]
 
+### Changed
+
+- Switched from `mkdocs` to `properdocs` for documentation.
+
+### Removed
+
+- Dropped support for Python 3.9.
+
 ## [0.12.0]
 
 2026-09-14

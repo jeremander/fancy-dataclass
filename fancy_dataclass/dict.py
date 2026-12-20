@@ -253,7 +253,9 @@ class DictDataclass(ValidatedDataclass, validate=True):
                 return cls._to_dict_value_basic(val)
 
     def _to_dict(self, *, full: bool = False, **kwargs: Any) -> AnyDict:
-        cls_settings = self._dict_dataclass_settings().override_with(**kwargs)
+        cls_settings = self._dict_dataclass_settings()
+        if kwargs:
+            cls_settings = cls_settings.override_with(**kwargs)
         d = cls_settings._dict_init(type(self))
         flattened_field_names = self._get_flattened_field_names()
         for fld in get_dataclass_fields(self, include_all=True):
