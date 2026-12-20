@@ -7,7 +7,7 @@ from argparse import (
     _ArgumentGroup,
     _SubParsersAction,
 )
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 import re
@@ -24,6 +24,23 @@ from fancy_dataclass.versioned import Version
 
 T = TypeVar('T')
 
+
+@pytest.fixture(autouse=True, scope='module')
+def patch_get_parser_kwargs() -> Iterator[None]:
+    """Fixture which patches the CLIDataclassSettings._get_parser_kwargs method to set color=False, preventing color
+    output in the help messages."""
+    if sys.version_info < (3, 14):  # color kwarg not supported before this
+        yield
+    else:
+        with pytest.MonkeyPatch.context() as mp:
+            orig_get_parser_kwargs = CLIDataclassSettings._get_parser_kwargs
+            def _get_parser_kwargs(cls) -> dict[str, Any]:
+                return {
+                    **orig_get_parser_kwargs(cls),
+                    'color': False,
+                }
+            mp.setattr(CLIDataclassSettings, '_get_parser_kwargs', _get_parser_kwargs)
+            yield
 
 def _fix_parser(parser: ArgumentParser) -> ArgumentParser:
     """Prevent parser from issuing SystemExit, and instead have it issue ValueError."""
@@ -88,7 +105,8 @@ class DC1(CLIDataclass):
 def test_cli_dataclass_help() -> None:
     """Tests equivalence of argparse-generated help string between a CLIDataclass and building the parser
     manually."""
-    parser = ArgumentParser(description=DC1.__doc__, formatter_class=ArgumentDefaultsHelpFormatter)
+    parser_kwargs: dict[str, Any] = {} if (sys.version_info < (3, 14)) else {'color': False}
+    parser = ArgumentParser(description=DC1.__doc__, formatter_class=ArgumentDefaultsHelpFormatter, **parser_kwargs)
     parser.add_argument('required_string', help='a required string')
     io_group = parser.add_argument_group('IO arguments')
     io_group.add_argument('-i', '--input-file', required=True, metavar='INFILE', help='input file')

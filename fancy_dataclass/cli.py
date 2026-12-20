@@ -243,6 +243,8 @@ class CLIDataclassSettings(MixinSettings):
     - `formatter_class`: subclass of
     [`argparse.HelpFormatter`](https://docs.python.org/3/library/argparse.html#formatter-class) to use for
     customizing the help output
+    - `prog`: name of the program to display when using the `%(prog)` format specifier
+    - `parser_kwargs`: keyword arguments for `argparse.ArgumentParser` constructor
     - `help_descr`: string to use for the help description, which is displayed when `--help` is passed to the parser
         - If `None`, the class's docstring will be used by default.
     - `help_descr_brief`: string to use for the *brief* help description, which is used when the class is used as a
@@ -250,7 +252,6 @@ class CLIDataclassSettings(MixinSettings):
     main description.
         - If `None`, the class's docstring will be used by default (lowercased).
     - `command_name`: when this class is used to define a subcommand, the name of that subcommand
-    - `prog`: name of the program to display when using the `%(prog)` format specifier
     - `version`: if set, expose a `--version` argument displaying the version automatically
     (see [`argparse`](https://docs.python.org/3/library/argparse.html#action) docs)
         - If `prog` is set, displays the program name and the version, otherwise just the version.
@@ -259,12 +260,42 @@ class CLIDataclassSettings(MixinSettings):
 
     parser_class: type[ArgumentParser] = ArgumentParser
     formatter_class: Optional[type[HelpFormatter]] = None
+    prog: Optional[str] = None
+    parser_kwargs: Optional[dict[str, Any]] = None
     help_descr: Optional[str] = None
     help_descr_brief: Optional[str] = None
     command_name: Optional[str] = None
-    prog: Optional[str] = None
     version: Optional[AnyVersion] = None
     show_default: bool = False
+
+    def __post_init__(self) -> None:
+        self._parser_kwargs: dict[str, Any]
+        object.__setattr__(self, '_parser_kwargs', self._get_parser_kwargs())
+
+    def _get_parser_kwargs(self) -> dict[str, Any]:
+        """Gets the keyword arguments for the ArgumentParser constructor."""
+        # some top-level fields can also be set in parser_kwargs, but we error if they are set in both places
+        parser_kwargs = dict(self.parser_kwargs or {})
+        for field_name in ['formatter_class', 'prog']:
+            if (val := getattr(self, field_name)) is None:
+                continue
+            if field_name in parser_kwargs:
+                raise TypeError(
+                    f'redundant specification of {field_name!r} in top-level {type(self).__name__} and parser_kwargs'
+                )
+            parser_kwargs[field_name] = val
+        return parser_kwargs
+
+    @property
+    def version_string(self) -> Optional[str]:
+        """Gets a version string to display in the help based on these settings, if applicable."""
+        if not self.version:
+            return None
+        version_str = get_version_string(self.version)
+        if self._parser_kwargs.get('prog'):
+            # display the program name before the version
+            version_str = f'%(prog)s {version_str}'
+        return version_str
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -466,12 +497,10 @@ class CLIDataclass(DocDataclass):
 
         Returns:
             Keyword arguments passed upon construction of the `ArgumentParser`"""
-        kwargs: dict[str, Any] = {'description': cls._parser_description()}
-        settings = cls._cli_dataclass_settings()
-        for key in ['formatter_class', 'prog']:
-            if (val := getattr(settings, key)) is not None:
-                kwargs[key] = val
-        return kwargs
+        return {
+            'description': cls._parser_description(),
+            **cls._cli_dataclass_settings()._parser_kwargs,
+        }
 
     @classmethod
     def _new_parser(cls) -> ArgumentParser:
@@ -621,10 +650,7 @@ class CLIDataclass(DocDataclass):
     def _configure_version_argument(cls, parser: ArgParser) -> None:
         """Configures the special --version argument if a version field is included in the class settings."""
         settings = cls._cli_dataclass_settings()
-        if version := settings.version:
-            version_str = get_version_string(version)
-            if settings.prog:  # display the program name
-                version_str = f'%(prog)s {version}'
+        if (version_str := settings.version_string) is not None:
             parser.add_argument('--version', action='version', version=version_str)
 
     @classmethod
@@ -810,8 +836,8 @@ class CLIDataclass(DocDataclass):
         obj.run()  # step 6
 
 
-# aliases for backward compatibility (to be deprecated)
-
+# aliases for backward compatibility
+# TODO: deprecate/remove these
 ArgparseDataclass = CLIDataclass
 ArgparseDataclassSettings = CLIDataclassSettings
 ArgparseDataclassFieldSettings = CLIDataclassFieldSettings

@@ -1,5 +1,6 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
+import sys
 from types import NoneType
 from typing import Annotated, Any, ClassVar, Literal, Optional, TypedDict
 
@@ -223,7 +224,11 @@ def test_dataclass_field_type_invalid() -> None:
     @dataclass
     class DC:
         a: Optional['fake']  # type: ignore[name-defined]  # noqa: F821
-    assert str(dataclass_field_type(DC, 'a')) == "typing.Optional[ForwardRef('fake')]"
+    field_type_str = str(dataclass_field_type(DC, 'a'))
+    if sys.version_info < (3, 14):
+        assert field_type_str == "typing.Optional[ForwardRef('fake')]"
+    else:
+        assert field_type_str == "ForwardRef('fake') | None"
     with pytest.raises(AttributeError, match="type .*DC has no dataclass field 'b'"):
         _ = dataclass_field_type(DC, 'b')
 
