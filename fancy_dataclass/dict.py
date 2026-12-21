@@ -236,26 +236,26 @@ class DictDataclass(ValidatedDataclass, validate=True):
         return val
 
     @classmethod
-    def _to_dict_value(cls, val: Any, **kwargs: Any) -> Any:
+    def _to_dict_value(cls, val: Any, kwarg_dict: AnyDict, *, full: bool = False) -> Any:
         """Converts an arbitrary value to a form appropriate for dict values.
 
         This will recursively process values within containers (lists, dicts, etc.)."""
         match val:
             case DictDataclass():
-                return val.to_dict(**kwargs)
+                return val._to_dict(kwarg_dict, full=full)
             case list():
-                return [cls._to_dict_value(elt, **kwargs) for elt in val]
+                return [cls._to_dict_value(elt, kwarg_dict, full=full) for elt in val]
             case tuple():
-                return tuple(cls._to_dict_value(elt, **kwargs) for elt in val)
+                return tuple(cls._to_dict_value(elt, kwarg_dict, full=full) for elt in val)
             case dict():
-                return {k: cls._to_dict_value(v, **kwargs) for (k, v) in val.items()}
+                return {k: cls._to_dict_value(v, kwarg_dict, full=full) for (k, v) in val.items()}
             case _:
                 return cls._to_dict_value_basic(val)
 
-    def _to_dict(self, *, full: bool = False, **kwargs: Any) -> AnyDict:
+    def _to_dict(self, kwarg_dict: AnyDict, *, full: bool = False) -> AnyDict:
         cls_settings = self._dict_dataclass_settings()
-        if kwargs:
-            cls_settings = cls_settings.override_with(**kwargs)
+        if kwarg_dict:
+            cls_settings = cls_settings.override_with(**kwarg_dict)
         cls = type(self)
         d = cls_settings._dict_init(cls)
         flattened_field_names = self._get_flattened_field_names()
@@ -272,12 +272,12 @@ class DictDataclass(ValidatedDataclass, validate=True):
             if (not full) and _should_suppress_dict_value(cls_settings, fld_settings, fld, val):
                 continue
             if name in flattened_field_names:
-                d2 = val._to_dict(full=full, **kwargs)
+                d2 = val._to_dict(kwarg_dict, full=full)
                 if 'type' in d2:
                     raise ValueError(f"flattened field {name!r} may not store a 'type' field in dict")
             else:
                 key = name if (fld_settings.alias is None) else fld_settings.alias
-                d2 = {key: self._to_dict_value(val, full=full, **kwargs)}
+                d2 = {key: self._to_dict_value(val, kwarg_dict, full=full)}
             for (inner_key, inner_val) in d2.items():
                 if inner_key in d:
                     raise ValueError(f'duplicate field name or alias {inner_key!r}')
@@ -297,7 +297,13 @@ class DictDataclass(ValidatedDataclass, validate=True):
             </ul>
         Returns:
             A dict whose keys match the dataclass's fields"""
-        return self._to_dict(**kwargs)
+        match kwargs:
+            case {'full': full, **other_kwargs}:  # type: ignore[used-before-def]
+                pass
+            case _:
+                full = False
+                other_kwargs = kwargs
+        return self._to_dict(other_kwargs, full=full)
 
     @classmethod
     def _from_dict_value_basic(cls, tp: type) -> Callable[[Any], Any]:

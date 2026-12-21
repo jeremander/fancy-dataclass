@@ -154,11 +154,11 @@ class JSONDataclass(DictFileSerializableDataclass, JSONSerializable):
 
     @classmethod
     @override
-    def _to_dict_value(cls, val: Any, **kwargs: Any) -> Any:
+    def _to_dict_value(cls, val: Any, kwarg_dict: AnyDict, *, full: bool = False) -> Any:
         if isinstance(val, tuple) and hasattr(val, '_fields'):
             # if a namedtuple, render as a dict with named fields rather than a tuple
-            return {k: cls._to_dict_value(v, **kwargs) for (k, v) in zip(val._fields, val)}
-        return super()._to_dict_value(val, **kwargs)
+            return {k: cls._to_dict_value(v, kwarg_dict, full=full) for (k, v) in zip(val._fields, val)}
+        return super()._to_dict_value(val, kwarg_dict, full=full)
 
     @classmethod
     @override
