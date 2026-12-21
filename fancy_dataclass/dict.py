@@ -256,14 +256,15 @@ class DictDataclass(ValidatedDataclass, validate=True):
         cls_settings = self._dict_dataclass_settings()
         if kwargs:
             cls_settings = cls_settings.override_with(**kwargs)
-        d = cls_settings._dict_init(type(self))
+        cls = type(self)
+        d = cls_settings._dict_init(cls)
         flattened_field_names = self._get_flattened_field_names()
         for fld in get_dataclass_fields(self, include_all=True):
             name = fld.name
             fld_settings = self._dict_dataclass_field_settings(fld.name)
             if (should_suppress := fld_settings.suppress) is None:
                 # suppress field by default if it is a ClassVar or InitVar or init=False
-                tp = _dataclass_field_type_cached(type(self), fld.name)  # type: ignore[arg-type]
+                tp = _dataclass_field_type_cached(cls, fld.name)  # type: ignore[arg-type]
                 should_suppress = type_is_classvar(tp) or isinstance(tp, InitVar) or (not fld.init)
             if should_suppress:
                 continue
@@ -276,7 +277,7 @@ class DictDataclass(ValidatedDataclass, validate=True):
                     raise ValueError(f"flattened field {name!r} may not store a 'type' field in dict")
             else:
                 key = name if (fld_settings.alias is None) else fld_settings.alias
-                d2 = {key: self._to_dict_value(val, **kwargs)}
+                d2 = {key: self._to_dict_value(val, full=full, **kwargs)}
             for (inner_key, inner_val) in d2.items():
                 if inner_key in d:
                     raise ValueError(f'duplicate field name or alias {inner_key!r}')

@@ -608,6 +608,18 @@ def test_suppress_none() -> None:
         x: int
     assert DC(None).to_dict() == {}  # pyrefly: ignore[bad-argument-type]
 
+def test_to_dict_full_nested() -> None:
+    """Tests that full=True applies recursively to nested DictDataclass."""
+    @dataclass
+    class Inner(DictDataclass):
+        x: int = 1
+    @dataclass
+    class Outer(DictDataclass):
+        inner: Inner = field(default_factory=Inner)
+    obj = Outer()
+    assert obj.to_dict() == {}
+    assert obj.to_dict(full=True) == {'inner': {'x': 1}}
+
 def test_class_var() -> None:
     """Tests the behavior of ClassVars."""
     @dataclass

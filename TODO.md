@@ -4,6 +4,7 @@
 
 ## v0.13.0
 
+- Performance hit from `**kwargs`
 - Changelog
 
 ## Future
