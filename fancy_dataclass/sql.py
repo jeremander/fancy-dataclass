@@ -188,8 +188,8 @@ class SQLDataclassFieldSettings(FieldSettings):
     - `sql_column_type`: a
     [`sqlalchemy.Column`]((https://docs.sqlalchemy.org/en/20/core/metadata.html#sqlalchemy.schema.Column) type to use
     for this field
-    - `sql_primary_key`: if `True`, make this column a primary key
     - `sql_column_kwargs`: dict of keyword arguments passed to the `sqlalchemy.Column` constructor
+    - `sql_primary_key`: if `True`, make this column a primary key
     - `sql_exclude`: if `True`, exclude this field as a table column (default `False`)
     - `sql_foreign_keys`: list of foreign keys associated with this field, each a string of the form
     `[TABLE_NAME].[COLUMN_NAME]`
@@ -201,8 +201,8 @@ class SQLDataclassFieldSettings(FieldSettings):
 
     sql_column_name: Optional[str] = None
     sql_column_type: Optional[type[TypeEngine[Any]] | TypeEngine[Any]] = None
-    sql_primary_key: bool = False
     sql_column_kwargs: Optional[dict[str, Any]] = None
+    sql_primary_key: bool = False
     sql_exclude: bool = False
     sql_foreign_keys: Optional[tuple[str, ...] | list[str]] = None
     sql_relationship: bool | Relationship[Any] = False

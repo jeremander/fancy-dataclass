@@ -18,13 +18,64 @@ Types of changes:
 
 ## [0.13.0]
 
+High-level summary:
+
+- **Significant breaking changes**, largely to settings field names.
+- Several new mixin classes.
+- Dropped support for Python 3.9.
+
+### Added
+
+- New `ValidatedDataclass` mixin to support automatic field type validation.
+    - `typeguard` library is used for field type-checking by default.
+- New `DocDataclass` mixin to retrieve class and field-level documentation strings.
+    - `TOMLDataclass` now inherits from this.
+- `CLIDataclass`
+    - Homogeneous tuple field types are now supported (sets `nargs` to its length for the CLI argument).
+    - `switch` field setting configures a boolean field as a yes/no switch.
+- `SQLDataclass`
+    - New class settings: `sql_table_name`, `sql_table_args`, `sql_auto_primary_key`, `sql_registry`.
+    - New field settings: `sql_column_name`, `sql_column_type`, `sql_column_kwargs`, `sql_primary_key`, `sql_foreign_keys`, `sql_relationship`.
+    - New class methods, `create_table`, `drop_table`, `create_all_tables`, and `drop_all_tables`, for performing these actions.
+    - Support for `sqlalchemy` *relationships* via ordinary dataclass fields with the `sql_relationship` field setting set.
+- `SubprocessDataclass`
+    - `subproc_extra_args` class setting: lists specific extra arguments to provide to the subprocess command.
+- Class and field settings are now `Mapping` types which can be unpacked via `**` and combined with `|` (assuming unique fields).
+- All class and field settings types are available to import from top-level `fancy_dataclass` module.
+- Set up performance benchmark testing for comparison of `DictDataclass` vs. other serialization frameworks, `pydantic` and `marshmallow`.
+- Added more documentation.
+
 ### Changed
 
 - Switched from `mkdocs` to `properdocs` for documentation.
+- `CLIDataclass`
+    - Renamed `default_help` field setting to `show_default`.
+- `DictDataclass`
+    - Now inherits from `ValidatedDataclass` (automatic field validation), as do `JSONDataclass` and `TOMLDataclass` (via `DictDataclass` parent).
+    - Recognized keyword arguments to `to_dict` will override class settings; unrecognized ones will error.
+- `SQLDataclass`
+    - Class and field settings now start with `sql_` prefix to better avoid name collisions.
+- `SubprocessDataclass`
+    - Class and field settings now start with `subproc_` prefix to better avoid name collisions.
+- Settings
+    - Overhauled settings system to maintain separate class and field settings types for each base `DataclassMixin` in the case of multiple inheritance.
+    - Concrete class and field settings subclasses are now frozen.
+- Various performance improvements, particularly for dict/JSON serialization & deserialization.
+- Misc. code refactoring, improved type annotations, etc.
+
+### Deprecated
+
+- `ArgparseDataclass` is now equivalent to `CLIDataclass` and will soon be deprecated.
 
 ### Removed
 
-- Dropped support for Python 3.9.
+- `SQLDataclass` no longer uses special `register` decorator; instead, use a normal `dataclass` decorator and optionally provide a `sql_registry` in the class settings.
+- `SubprocessDataclass.get_arg` method no longer has a `suppress_defaults` flag.
+- Dropped Python 3.9 support.
+
+### Fixed
+
+- Improved handling of stringized field type annotations.
 
 ## [0.12.0]
 

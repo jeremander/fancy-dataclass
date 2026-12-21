@@ -2,11 +2,6 @@
 
 # TODO
 
-## v0.13.0
-
-- Performance hit from `**kwargs`
-- Changelog
-
 ## Future
 
 - `alias` metadata field for dict conversion
@@ -54,8 +49,9 @@
 - `TabularDataclass`? CSV/TSV/parquet/feather
   - Simplest if single class can save/load all these file types
   - Convert to/from `pandas` `Series` and `DataFrame`?
-    - If so, make `pandas` an optional dependency
     - Easy to implement conversion via `dict`, if we subclass `DictDataclass`
+    - Make `pandas` an optional dependency?
+      - E.g. `extras`, and also put `sqlalchemy` in this category? If so, will need to guard the imports in top-level package.
 - `VersionedDataclass`
   - Helper functions for the following (only if deemed useful):
     - `get_version`: given name and version, gets the class
