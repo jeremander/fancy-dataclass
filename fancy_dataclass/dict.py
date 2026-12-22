@@ -25,6 +25,7 @@ from fancy_dataclass.utils import (
     MissingRequiredFieldError,
     _dataclass_field_type_cached,
     _get_origin_cached,
+    _strip_annotated_type,
     check_dataclass,
     fully_qualified_class_name,
     get_dataclass_fields,
@@ -318,6 +319,7 @@ class DictDataclass(ValidatedDataclass, validate=True):
         """Given a type, returns a function which attempts to convert a value to that type."""
         convert = cls._from_dict_value_cached
         identity = lambda val: val
+        tp = cast(type, _strip_annotated_type(tp))
         if tp in [NoneType, Any, 'typing.Any']:  # assume basic data type
             return identity
         if isinstance(tp, InitVar):

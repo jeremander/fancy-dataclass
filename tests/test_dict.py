@@ -766,7 +766,30 @@ def test_annotated_union() -> None:
     assert DC2.from_dict({'x': 1}) == DC2(1)
     assert DC2.from_dict({'x': 'a'}) == DC2('a')
     with pytest.raises(FieldTypeValidationError, match="field 'x' .* does not match expected type"):
-        _ = DC1.from_dict({'x': 1.2})
+        _ = DC2.from_dict({'x': 1.2})
+
+def test_nested_annotated() -> None:
+    """Tests the unusual case of nested Annotateds."""
+    @dataclass
+    class DC1(DictDataclass):
+        x: Annotated[Annotated[int, Doc('inner')], Doc('outer')]
+    assert DC1.from_dict({'x': 1}) == DC1(1)
+    with pytest.raises(FieldTypeValidationError, match="field 'x' .* does not match expected type"):
+        _ = DC1.from_dict({'x': 'a'})
+    @dataclass
+    class DC2(DictDataclass):
+        x: Annotated[Optional[Annotated[int, Doc('inner')]], Doc('outer')]
+    assert DC2.from_dict({'x': 1}) == DC2(1)
+    assert DC2.from_dict({'x': None}) == DC2(None)
+    with pytest.raises(FieldTypeValidationError, match="field 'x' .* does not match expected type"):
+        _ = DC2.from_dict({'x': 'a'})
+    @dataclass
+    class DC3(DictDataclass):
+        x: Optional[Annotated[Optional[int], Doc('x')]]
+    assert DC3.from_dict({'x': 1}) == DC3(1)
+    assert DC3.from_dict({'x': None}) == DC3(None)
+    with pytest.raises(FieldTypeValidationError, match="field 'x' .* does not match expected type"):
+        _ = DC3.from_dict({'x': 'a'})
 
 @pytest.mark.parametrize('class_validate', [False, True])
 @pytest.mark.parametrize('field_validate', [None, False, True])
