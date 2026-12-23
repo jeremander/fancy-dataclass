@@ -33,6 +33,7 @@ from fancy_dataclass.utils import (
     issubclass_safe,
     type_is_classvar,
     type_is_union,
+    unique_list,
 )
 from fancy_dataclass.validate import ValidatedDataclass
 
@@ -42,6 +43,9 @@ T = TypeVar('T', bound=DataclassMixin)
 AnyDict: TypeAlias = dict[str, Any]
 # mode for storing data type in dict
 StoreTypeMode: TypeAlias = Literal['off', 'name', 'qualname']
+# type of either an alias or list of aliases in descending priority order
+FromDictAlias: TypeAlias = str | list[str]
+
 # Python 3.12+ wraps types defined as aliases with 'type' keyword in TypeAliasType
 _TYPE_ALIAS_TYPE = getattr(typing, 'TypeAliasType', None)
 
@@ -118,6 +122,10 @@ class DictDataclassFieldSettings(FieldSettings):
     - `suppress_none`: flag to suppress this field in the dict if its value is `None`
     (overrides class-level `suppress_none`)
     - `alias`: alternate name to use for the field, both when converting to and from a dict key
+    - `to_dict_alias`: alternate name to use for the field when converting to a dict key (overrides `alias`)
+    - `from_dict_alias`: alternate name(s) to use for the field when converting from a dict key (overrides `alias`)
+        - If this is a list, [`from_dict`][fancy_dataclass.dict.DictDataclass.from_dict] will search for keys from the
+        list in order, using the first key that exists.
     - `flatten`: if set to `True` or `False` and the field is a `DictDataclass`, determines whether to merge subfields
     into the outer dataclass (this overrides the class-level `flatten` setting)"""
 
@@ -125,7 +133,37 @@ class DictDataclassFieldSettings(FieldSettings):
     suppress_default: Optional[bool] = None
     suppress_none: Optional[bool] = None
     alias: Optional[str] = None
+    to_dict_alias: Optional[str] = None
+    from_dict_alias: Optional[FromDictAlias] = None
     flatten: Optional[bool] = None
+
+    def __post_init__(self) -> None:
+        self._to_dict_alias: Optional[str]
+        self._from_dict_aliases: Optional[list[str]]
+        self._all_aliases: list[str]
+        super().__post_init__()
+        to_dict_alias = self.alias if (self.to_dict_alias is None) else self.to_dict_alias
+        object.__setattr__(self, '_to_dict_alias', to_dict_alias)
+        match self.from_dict_alias:
+            case None:
+                from_dict_aliases = None if (self.alias is None) else [self.alias]
+            case str():
+                from_dict_aliases = [self.from_dict_alias]
+            case _:
+                from_dict_aliases = self.from_dict_alias
+        object.__setattr__(self, '_from_dict_aliases', from_dict_aliases)
+        # get all unique aliases associated with the field
+        all_aliases = unique_list(
+            filter(lambda alias: alias is not None, [to_dict_alias, *(from_dict_aliases or [])])
+        )
+        object.__setattr__(self, '_all_aliases', all_aliases)
+
+    def _all_aliases_for_name(self, name: str) -> list[str]:
+        """Gets all aliases which may be used for the given field name (either `to_dict` or `from_dict`)."""
+        if (self._to_dict_alias is not None) and (self._from_dict_aliases is not None):
+            # field name itself is not an actual alias that will be used
+            return self._all_aliases
+        return unique_list([name, *self._all_aliases])
 
 
 def _should_suppress_dict_value(
@@ -199,14 +237,13 @@ class DictDataclass(ValidatedDataclass, validate=True):
                     )
         super().__post_dataclass_wrap__()
         # prevent field name collisions when using 'alias' setting
-        field_names = set()
+        alias_set = set()
         settings_map = cast(dict[str, DictDataclassFieldSettings], cls.__field_settings_map__[DictDataclass])
         for (name, settings) in settings_map.items():
-            if settings.alias is not None:
-                name = settings.alias
-            if name in field_names:
-                raise TypeError(f'duplicate field name or alias {name!r}')
-            field_names.add(name)
+            for alias in settings._all_aliases_for_name(name):
+                if alias in alias_set:
+                    raise TypeError(f'duplicate field name or alias {alias!r}')
+                alias_set.add(alias)
 
     @classmethod
     def _get_flattened_field_names(cls) -> set[str]:
@@ -277,7 +314,7 @@ class DictDataclass(ValidatedDataclass, validate=True):
                 if 'type' in d2:
                     raise ValueError(f"flattened field {name!r} may not store a 'type' field in dict")
             else:
-                key = name if (fld_settings.alias is None) else fld_settings.alias
+                key = name if (fld_settings._to_dict_alias is None) else fld_settings._to_dict_alias
                 d2 = {key: self._to_dict_value(val, kwarg_dict, full=full)}
             for (inner_key, inner_val) in d2.items():
                 if inner_key in d:
@@ -331,8 +368,8 @@ class DictDataclass(ValidatedDataclass, validate=True):
         origin_type = _get_origin_cached(tp)
         if origin_type is None:  # basic class or type
             if ttp is TypeVar:  # type: ignore[comparison-overlap]
-                # can't refer to instantiated type, so we assume a basic data type
-                # this limitation means we can only use TypeVar for basic types
+                # Can't refer to instantiated type, so we assume a basic data type.
+                # This limitation means we can only use TypeVar for basic types.
                 return identity
             if issubclass(tp, DictDataclass):  # handle nested DictDataclass fields
                 return _from_dict_value_convertible(tp)
@@ -384,9 +421,10 @@ class DictDataclass(ValidatedDataclass, validate=True):
                 convert_val = convert(valtype)
                 return lambda val: origin_type({convert_key(k): convert_val(v) for (k, v) in val.items()})
             if issubclass(origin_type, tuple):
+                # TODO: test this
                 subtypes = args
                 if subtypes[-1] == Ellipsis:  # treat it like a list
-                    subtype = subtypes[0]
+                    subtype = subtypes[0]  # TODO: should this be the last non-Ellipsis type in the tuple?
                     return lambda val: origin_type(map(convert(subtype), val))
                 funcs = [convert(subtype) for subtype in args]
                 return lambda val: origin_type(func(elt) for (func, elt) in zip(funcs, val))
@@ -403,7 +441,8 @@ class DictDataclass(ValidatedDataclass, validate=True):
     def _get_missing_value(cls, fld: Field[Any]) -> Any:
         """Returns a value associated with the given field if no value is provided."""
         settings = cls._dict_dataclass_field_settings(fld.name)
-        raise MissingRequiredFieldError(fld.name, alias=settings.alias)
+        alias = settings._from_dict_aliases[0] if settings._from_dict_aliases else None
+        raise MissingRequiredFieldError(fld.name, alias=alias)
 
     @classmethod
     @cache
@@ -422,8 +461,15 @@ class DictDataclass(ValidatedDataclass, validate=True):
                 inner_names = [name for names in inner_map.values() for name in names]
                 field_key_map[fld.name].extend(inner_names)
             else:
-                key = fld.name if (settings.alias is None) else settings.alias
-                field_key_map[fld.name].append(key)
+                keys = [fld.name] if (settings._from_dict_aliases is None) else settings._from_dict_aliases
+                field_key_map[fld.name].extend(keys)
+        # error if any from_dict aliases overlap among the fields, flattened or not
+        key_set = set()
+        for keys in field_key_map.values():
+            for key in keys:
+                if key in key_set:
+                    raise TypeError(f'duplicate field name or alias {key!r}')
+                key_set.add(key)
         return field_key_map
 
     @classmethod
@@ -442,12 +488,13 @@ class DictDataclass(ValidatedDataclass, validate=True):
             return (tp.from_dict(d2), set(d2))
         def _convert(
             data: AnyDict,
-            key: str,
+            keys: list[str],
             from_dict_value: Callable[[Any], Any],
             get_default: Callable[[], Any],
         ) -> tuple[Any, set[str]]:
-            if key in data:
-                return (from_dict_value(data[key]), {key})
+            for key in keys:
+                if key in data:
+                    return (from_dict_value(data[key]), {key})
             return (get_default(), set())
         def _get_default(fld: Field[Any]) -> Callable[[], Any]:
             if fld.default == dataclasses.MISSING:
@@ -469,18 +516,17 @@ class DictDataclass(ValidatedDataclass, validate=True):
                 keys = field_key_map.get(fld.name, [])
                 converters[fld.name] = partial(_convert_flattened, keys=keys, tp=tp)
             else:
-                key = field_key_map[fld.name][0]
+                keys = field_key_map[fld.name]
                 field_type = _dataclass_field_type_cached(cls, fld.name)  # type: ignore[arg-type]
                 from_dict_value = cls._from_dict_value_cached(field_type)
                 get_default = cache(_get_default(fld))
                 converters[fld.name] = partial(
                     _convert,
-                    key=key,
+                    keys=keys,
                     from_dict_value=from_dict_value,
                     get_default=get_default,
                 )
         return converters
-
 
     @classmethod
     def _dataclass_args_from_dict(cls, data: AnyDict) -> AnyDict:

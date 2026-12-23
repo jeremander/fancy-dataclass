@@ -623,55 +623,55 @@ def test_to_dict_full_nested() -> None:
 def test_class_var() -> None:
     """Tests the behavior of ClassVars."""
     @dataclass
-    class MyDC1(DictDataclass):
+    class DC1(DictDataclass):
         x: ClassVar[int]
-    obj = MyDC1()
+    obj = DC1()
     assert obj.to_dict() == {}
     assert obj.to_dict(full=True) == {}
-    assert MyDC1.from_dict({}) == obj
+    assert DC1.from_dict({}) == obj
     with pytest.raises(AttributeError, match='object has no attribute'):
         _ = obj.x
     @dataclass
-    class MyDC2(DictDataclass):
+    class DC2(DictDataclass):
         x: ClassVar[int] = field(metadata={'suppress': False})
-    obj = MyDC2()
+    obj = DC2()
     with pytest.raises(AttributeError, match='object has no attribute'):
         _ = obj.to_dict()
-    assert MyDC2.from_dict({}) == obj
+    assert DC2.from_dict({}) == obj
     @dataclass
-    class MyDC3(DictDataclass):
+    class DC3(DictDataclass):
         x: ClassVar[int] = 1
-    obj = MyDC3()
+    obj = DC3()
     assert obj.to_dict() == {}
     assert obj.to_dict(full=True) == {}
-    obj0 = MyDC3.from_dict({})
+    obj0 = DC3.from_dict({})
     assert obj0 == obj
     assert obj0.x == 1
     # ClassVar gets ignored when loading from dict
-    obj1 = MyDC3.from_dict({'x': 1})
+    obj1 = DC3.from_dict({'x': 1})
     assert obj1 == obj
     assert obj1.x == 1
-    obj2 = MyDC3.from_dict({'x': 2})
+    obj2 = DC3.from_dict({'x': 2})
     assert obj2 == obj
     assert obj2.x == 1
-    MyDC3.x = 2
-    obj = MyDC3()
+    DC3.x = 2
+    obj = DC3()
     assert obj.to_dict() == {}
     # ClassVar field has to override with suppress=False to include it
     assert obj.to_dict(full=True) == {}
     @dataclass
-    class MyDC4(DictDataclass):
+    class DC4(DictDataclass):
         x: ClassVar[int] = field(default=1, metadata={'suppress': False})
-    obj = MyDC4()
+    obj = DC4()
     assert obj.to_dict() == {'x': 1}  # equals default, but suppress=False overrides it
     assert obj.to_dict(full=True) == {'x': 1}
-    obj0 = MyDC4.from_dict({})
+    obj0 = DC4.from_dict({})
     assert obj0 == obj
-    obj2 = MyDC4.from_dict({'x': 2})
+    obj2 = DC4.from_dict({'x': 2})
     assert obj2 == obj
     assert obj2.x == 1
-    MyDC4.x = 2
-    obj = MyDC4()
+    DC4.x = 2
+    obj = DC4()
     assert obj.to_dict() == {'x': 2}  # no longer equals default
     assert obj.to_dict(full=True) == {'x': 2}
 
@@ -679,29 +679,234 @@ def test_alias() -> None:
     """Tests the 'alias' field setting for DictDataclass."""
     with pytest.raises(TypeError, match="duplicate field name or alias 'y'"):
         @dataclass
-        class MyDC(DictDataclass):
+        class DC(DictDataclass):
             x: int = field(metadata={'alias': 'y'})
             y: int
     with pytest.raises(TypeError, match="duplicate field name or alias 'y'"):
         @dataclass
-        class MyDC(DictDataclass):
+        class DC(DictDataclass):
             y: int
             x: int = field(metadata={'alias': 'y'})
     with pytest.raises(TypeError, match="duplicate field name or alias 'y'"):
         @dataclass
-        class MyDC(DictDataclass):
+        class DC(DictDataclass):
             x1: int = field(metadata={'alias': 'y'})
             x2: int = field(metadata={'alias': 'y'})
     @dataclass
-    class MyDC(DictDataclass):
+    class DC(DictDataclass):
         x: int = field(metadata={'alias': 'y'})
-    obj = MyDC(3)  # type: ignore[call-arg]
-    assert obj == MyDC(x=3)  # type: ignore[call-arg]
+    obj = DC(3)
+    assert obj == DC(x=3)
     assert obj.to_dict() == {'y': 3}
-    assert MyDC.from_dict(obj.to_dict()) == obj
+    assert DC.from_dict(obj.to_dict()) == obj
     with pytest.raises(ValueError, match=re.escape("'x' field (alias 'y') is required")):
-        _ = MyDC.from_dict({'x': 4})
-    assert MyDC.from_dict({'x': 4, 'y': 3}) == obj
+        _ = DC.from_dict({'x': 4})
+    assert DC.from_dict({'x': 4, 'y': 3}) == obj
+
+def test_to_dict_alias() -> None:
+    """Tests the 'to_dict_alias' field setting for DictDataclass."""
+    with pytest.raises(TypeError, match="duplicate field name or alias 'y'"):
+        @dataclass
+        class DC(DictDataclass):
+            x: int = field(metadata={'to_dict_alias': 'y'})
+            y: int
+    with pytest.raises(TypeError, match="duplicate field name or alias 'y'"):
+        @dataclass
+        class DC(DictDataclass):
+            x1: int = field(metadata={'to_dict_alias': 'y'})
+            x2: int = field(metadata={'alias': 'y'})
+    # to_dict_alias overrides field name
+    @dataclass
+    class DC1(DictDataclass):
+        x: int = field(metadata={'to_dict_alias': 'y'})
+    settings = DC1._dict_dataclass_field_settings('x')
+    assert settings._all_aliases == ['y']
+    assert settings._to_dict_alias == 'y'
+    assert settings._all_aliases_for_name('x') == ['x', 'y']
+    obj = DC1(x=1)
+    assert obj.to_dict() == {'y': 1}
+    with pytest.raises(MissingRequiredFieldError, match="'x' field is required"):
+        _ = DC1.from_dict({'y': 1})
+    assert DC1.from_dict({'x': 1}) == DC1(x=1)
+    # to_dict_alias overrides alias
+    @dataclass
+    class DC2(DictDataclass):
+        x: int = field(metadata={'alias': 'y', 'to_dict_alias': 'z'})
+    settings = DC2._dict_dataclass_field_settings('x')
+    assert settings._all_aliases == ['z', 'y']
+    assert settings._to_dict_alias == 'z'
+    assert settings._all_aliases_for_name('x') == ['z', 'y']
+    obj = DC2(x=2)
+    assert obj.to_dict() == {'z': 2}
+    for d in [{'z': 2}, {'x': 2}]:
+        with pytest.raises(MissingRequiredFieldError, match=re.escape("'x' field (alias 'y') is required")):
+            _ = DC2.from_dict(d)
+    assert DC2.from_dict({'y': 2}) == DC2(2)
+    # collision in nested field
+    @dataclass
+    class DCOuter1(DictDataclass, flatten=True):
+        y: int
+        dc1: DC1
+    obj = DCOuter1(y=1, dc1=DC1(x=1))
+    with pytest.raises(ValueError, match="duplicate field name or alias 'y'"):
+        _ = obj.to_dict()
+    @dataclass
+    class DCOuter2(DictDataclass, flatten=True):
+        dc1_a: DC1
+        dc1_b: DC1
+    obj = DCOuter2(dc1_a=DC1(x=1), dc1_b=DC1(x=1))
+    with pytest.raises(ValueError, match="duplicate field name or alias 'y'"):
+        _ = obj.to_dict()
+
+def test_from_dict_alias() -> None:
+    """Tests the 'from_dict_alias' field setting for DictDataclass."""
+    with pytest.raises(TypeError, match="duplicate field name or alias 'y'"):
+        @dataclass
+        class DC(DictDataclass):
+            x: int = field(metadata={'from_dict_alias': 'y'})
+            y: int
+    with pytest.raises(TypeError, match="duplicate field name or alias 'y'"):
+        @dataclass
+        class DC(DictDataclass):
+            x1: int = field(metadata={'from_dict_alias': 'y'})
+            x2: int = field(metadata={'alias': 'y'})
+    # from_dict_alias overrides field name
+    @dataclass
+    class DC1(DictDataclass):
+        x: int = field(metadata={'from_dict_alias': 'y'})
+    settings = DC1._dict_dataclass_field_settings('x')
+    assert settings._all_aliases == ['y']
+    assert settings._from_dict_aliases == ['y']
+    assert settings._all_aliases_for_name('x') == ['x', 'y']
+    obj = DC1(x=1)
+    assert obj.to_dict() == {'x': 1}
+    with pytest.raises(MissingRequiredFieldError, match=re.escape("'x' field (alias 'y') is required")):
+        _ = DC1.from_dict({'x': 1})
+    assert DC1.from_dict({'y': 1}) == DC1(x=1)
+    # from_dict_alias overrides alias
+    @dataclass
+    class DC2(DictDataclass):
+        x: int = field(metadata={'alias': 'y', 'from_dict_alias': 'z'})
+    settings = DC2._dict_dataclass_field_settings('x')
+    assert settings._all_aliases == ['y', 'z']
+    assert settings._from_dict_aliases == ['z']
+    assert settings._all_aliases_for_name('x') == ['y', 'z']
+    obj = DC2(x=2)
+    assert obj.to_dict() == {'y': 2}
+    for key in ['x', 'y']:
+        with pytest.raises(MissingRequiredFieldError, match=re.escape("'x' field (alias 'z') is required")):
+            _ = DC2.from_dict({key: 2})
+    assert DC2.from_dict({'z': 2}) == DC2(x=2)
+    # from_dict_alias list
+    @dataclass
+    class DC3(DictDataclass):
+        x: int = field(metadata={'from_dict_alias': ['y', 'z']})
+    settings = DC3._dict_dataclass_field_settings('x')
+    assert settings._all_aliases == ['y', 'z']
+    assert settings._from_dict_aliases == ['y', 'z']
+    assert settings._all_aliases_for_name('x') == ['x', 'y', 'z']
+    obj = DC3(x=3)
+    assert obj.to_dict() == {'x': 3}
+    with pytest.raises(MissingRequiredFieldError, match=re.escape("'x' field (alias 'y') is required")):
+        _ = DC3.from_dict({'x': 3})
+    for key in ['y', 'z']:
+        assert DC3.from_dict({key: 3}) == DC3(x=3)
+    assert DC3.from_dict({'y': 2, 'z': 3}) == DC3(x=2)
+    assert DC3.from_dict({'x': 1, 'z': 3}) == DC3(x=3)
+    assert DC3.from_dict({'x': 1, 'y': 2, 'z': 3}) == DC3(x=2)
+    # length-0 from_dict_alias list, required field
+    @dataclass
+    class DC4(DictDataclass):
+        x: int = field(metadata={'from_dict_alias': []})
+    settings = DC4._dict_dataclass_field_settings('x')
+    assert settings._all_aliases == []
+    assert settings._from_dict_aliases == []
+    assert settings._all_aliases_for_name('x') == ['x']
+    obj = DC4(x=4)
+    assert obj.to_dict() == {'x': 4}
+    with pytest.raises(MissingRequiredFieldError, match=re.escape("'x' field is required")):
+        _ = DC4.from_dict({'x': 4})
+    # length-0 from_dict_alias list, optional field
+    @dataclass
+    class DC5(DictDataclass):
+        x: int = field(default=5, metadata={'from_dict_alias': []})
+    assert DC5.from_dict({'x': 100}) == DC5(x=5)
+    # collision in nested field
+    @dataclass
+    class DCOuter1(DictDataclass, flatten=True):
+        y: int
+        dc1: DC1
+    obj = DCOuter1(y=1, dc1=DC1(x=1))
+    assert obj.to_dict() == {'y': 1, 'x': 1}
+    for d in [{'y': 1}, {'y': 1, 'x': 1}]:
+        with pytest.raises(TypeError, match="duplicate field name or alias 'y'"):
+            _ = DCOuter1.from_dict(d)
+    @dataclass
+    class DCOuter2(DictDataclass, flatten=True):
+        dc1_a: DC1
+        dc1_b: DC1
+    obj = DCOuter2(dc1_a=DC1(x=1), dc1_b=DC1(x=1))
+    with pytest.raises(ValueError, match="duplicate field name or alias 'x'"):
+        _ = obj.to_dict()
+    for d in [{'y': 1}, {'y': 1, 'x': 1}]:
+        with pytest.raises(TypeError, match="duplicate field name or alias 'y'"):
+            _ = DCOuter2.from_dict(d)
+
+def test_to_dict_and_from_dict_alias() -> None:
+    """Tests when both 'to_dict_alias' and 'from_dict_alias' are set for a DictDataclass field."""
+    # distinct to_dict and from_dict aliases
+    @dataclass
+    class DC1(DictDataclass):
+        x: int = field(metadata={'to_dict_alias': 'y', 'from_dict_alias': 'z'})
+    settings = DC1._dict_dataclass_field_settings('x')
+    assert settings._all_aliases == ['y', 'z']
+    assert settings._to_dict_alias == 'y'
+    assert settings._from_dict_aliases == ['z']
+    assert settings._all_aliases_for_name('x') == ['y', 'z']
+    obj = DC1(x=1)
+    assert obj.to_dict() == {'y': 1}
+    for key in ['x', 'y']:
+        with pytest.raises(MissingRequiredFieldError, match=re.escape("'x' field (alias 'z') is required")):
+            _ = DC1.from_dict({key: 1})
+    assert DC1.from_dict({'z': 1}) == DC1(x=1)
+    # same to_dict and from_dict aliases, unused alias
+    @dataclass
+    class DC2(DictDataclass):
+        x: int = field(metadata={'alias': 'y', 'to_dict_alias': 'z', 'from_dict_alias': 'z'})
+    settings = DC2._dict_dataclass_field_settings('x')
+    assert settings._all_aliases == ['z']
+    assert settings._to_dict_alias == 'z'
+    assert settings._from_dict_aliases == ['z']
+    assert settings._all_aliases_for_name('x') == ['z']
+    obj = DC2(x=2)
+    assert obj.to_dict() == {'z': 2}
+    for key in ['x', 'y']:
+        with pytest.raises(MissingRequiredFieldError, match=re.escape("'x' field (alias 'z') is required")):
+            _ = DC2.from_dict({key: 1})
+    assert DC2.from_dict({'z': 2}) == DC2(x=2)
+    # same to_dict and from_dict aliases, same as field name
+    @dataclass
+    class DC3(DictDataclass):
+        x: int = field(metadata={'to_dict_alias': 'x', 'from_dict_alias': 'x'})
+    settings = DC3._dict_dataclass_field_settings('x')
+    assert settings._all_aliases == ['x']
+    assert settings._to_dict_alias == 'x'
+    assert settings._from_dict_aliases == ['x']
+    assert settings._all_aliases_for_name('x') == ['x']
+    obj = DC3(x=3)
+    assert obj.to_dict() == {'x': 3}
+    assert DC3.from_dict({'x': 3}) == DC3(x=3)
+    # swapped aliases from DC1
+    @dataclass
+    class DC4(DictDataclass):
+        x: int = field(metadata={'to_dict_alias': 'z', 'from_dict_alias': 'y'})
+    @dataclass
+    class DCOuter(DictDataclass, flatten=True):
+        dc1: DC1
+        dc4: DC4
+    obj = DCOuter(dc1=DC1(x=1), dc4=DC4(x=4))
+    assert obj.to_dict() == {'y': 1, 'z': 4}
+    assert DCOuter.from_dict({'y': 1, 'z': 4}) == DCOuter(dc1=DC1(x=4), dc4=DC4(x=1))
 
 def test_typealias() -> None:
     """Tests a field whose type is defined as a type alias."""
@@ -709,15 +914,15 @@ def test_typealias() -> None:
     # plain type alias
     IntAlias1 = int
     @dataclass
-    class MyDC1(DictDataclass):
+    class DC1(DictDataclass):
         x: IntAlias1  # type: ignore[valid-type]
-    classes.append(MyDC1)
+    classes.append(DC1)
     # TypeAlias
     IntAlias2: TypeAlias = int
     @dataclass
-    class MyDC2(DictDataclass):
+    class DC2(DictDataclass):
         x: IntAlias2
-    classes.append(MyDC2)
+    classes.append(DC2)
     if sys.version_info >= (3, 12):
         # 'type' keyword
         # type IntAlias3 = int
@@ -725,9 +930,9 @@ def test_typealias() -> None:
         import typing
         IntAlias3 = typing.TypeAliasType('IntAlias3', int)  # novermin
         @dataclass
-        class MyDC3(DictDataclass):
+        class DC3(DictDataclass):
             x: IntAlias3
-        classes.append(MyDC3)
+        classes.append(DC3)
     for cls in classes:
         obj = cls(1)  # type: ignore[call-arg]
         assert obj.to_dict() == {'x': 1}

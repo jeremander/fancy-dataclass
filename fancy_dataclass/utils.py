@@ -1,6 +1,6 @@
 """Various utility functions and classes."""
 
-from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence
 from contextlib import suppress
 import dataclasses
 from dataclasses import MISSING, Field, is_dataclass
@@ -236,6 +236,12 @@ def camel_case_to_kebab_case(name: str) -> str:
         else:
             segs.append(c)
     return ''.join(segs).lstrip('-')
+
+# COLLECTIONS
+
+def unique_list(items: Iterable[T]) -> list[T]:
+    """Gets the unique list of items in the given iterable, preserving the original order."""
+    return list(dict.fromkeys(items, None))
 
 # VERSION STRINGS
 
