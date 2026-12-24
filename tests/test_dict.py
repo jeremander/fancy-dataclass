@@ -1,3 +1,4 @@
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import MISSING, InitVar, dataclass, field, make_dataclass
 import re
 import sys
@@ -41,6 +42,10 @@ class NestedList(DictDataclass):
     comps: list[NestedComponentA]
 
 @dataclass
+class NestedDict(DictDataclass):
+    comps: dict[str, NestedComponentA]
+
+@dataclass
 class FlattenedComponentA(DictDataclass):
     a1: int
     a2: float
@@ -68,6 +73,19 @@ class DCSuppress2(DictDataclass, suppress_defaults=True):
     x: int = field(default=1)
     y: int = field(default=2, metadata={'suppress': True})
     z: int = field(default=3, metadata={'suppress': False})
+
+@dataclass
+class DCIterable(DictDataclass):
+    xs: Iterable[int]
+
+@dataclass
+class DCSequence(DictDataclass):
+    xs: Sequence[int]
+
+@dataclass
+class DCCollection(DictDataclass):
+    xs: Collection[int]
+
 
 def test_field_key_map_cached() -> None:
     assert NestedComponentA._get_field_key_map_cached() == {'a1': ['a1'], 'a2': ['a2']}
@@ -137,11 +155,208 @@ def test_composition_flattened() -> None:
     d = {'a1' : 3, 'a2' : 4.5, 'b1' : 'b', 'b2' : [1, 2, 3]}
     _test_dict_round_trip(obj, d)
 
-def test_nested_list() -> None:
-    """Tests a list of nested DictDataclasses."""
+def test_list_field() -> None:
+    """Tests a list field."""
+    # basic data type
+    @dataclass
+    class DCList(DictDataclass):
+        xs: list[int]
+    for xs in [[], [0], [0, 1]]:
+        obj = DCList(xs)
+        d = {'xs': xs}
+        _test_dict_round_trip(obj, d)
+    # incorrect value types
+    with pytest.raises(TypeError, match="'int' object is not iterable"):
+        _ = DCList.from_dict({'xs': 0})
+    # NOTE: wrong collection type is coerced
+    assert DCList.from_dict({'xs': ()}) == DCList([])
+    assert DCList.from_dict({'xs': (0, 1)}) == DCList([0, 1])
+    with pytest.raises(
+        FieldTypeValidationError,
+        match=r"field 'xs' .* value .* does not match expected type list\[int\]",
+    ):
+        _ = DCList.from_dict({'xs': [0, 'a']})
+    # nested DictDataclass
     obj = NestedList([NestedComponentA(1, 2.0), NestedComponentA(3, 4.0)])
     d = {'comps': [{'a1': 1, 'a2': 2.0}, {'a1': 3, 'a2': 4.0}]}
     _test_dict_round_trip(obj, d)
+
+def test_dict_field() -> None:
+    """Tests a dict field."""
+    # basic data type
+    @dataclass
+    class DCDict(DictDataclass):
+        mapping: dict[str, int]
+    for mapping in [{}, {'a': 1}, {'a': 1, 'b': 2}]:
+        obj = DCDict(mapping)
+        d = {'mapping': mapping}
+        _test_dict_round_trip(obj, d)
+    # incorrect value types
+    with pytest.raises(AttributeError, match="'int' object has no attribute 'items'"):
+        _ = DCDict.from_dict({'mapping': 0})
+    with pytest.raises(AttributeError, match="'list' object has no attribute 'items'"):
+        _ = DCDict.from_dict({'mapping': [0, 1]})
+    with pytest.raises(
+        FieldTypeValidationError,
+        match=r"field 'mapping' .* value .* does not match expected type dict\[str, int\]",
+    ):
+        _ = DCDict.from_dict({'mapping': {1: 'a'}})
+    # nested DictDataclass
+    obj = NestedDict({'a': NestedComponentA(1, 2.0), 'b': NestedComponentA(3, 4.0)})
+    d = {'comps': {'a': {'a1': 1, 'a2': 2.0}, 'b': {'a1': 3, 'a2': 4.0}}}
+    _test_dict_round_trip(obj, d)
+
+def test_tuple_field() -> None:
+    """Tests a tuple field."""
+    # empty tuple
+    @dataclass
+    class DCTup0(DictDataclass):
+        tup: tuple[()]
+    obj = DCTup0(())
+    d = {'tup': ()}
+    _test_dict_round_trip(obj, d)
+    # incorrect value types
+    with pytest.raises(ValueError, match='expected tuple length 0, got 1'):
+        _ = DCTup0.from_dict({'tup': (0,)})
+    assert DCTup0.from_dict({'tup': []}) == DCTup0(())
+    # length-1 tuple
+    @dataclass
+    class DCTup1(DictDataclass):
+        tup: tuple[int]
+    obj = DCTup1((1,))
+    d = {'tup': (1,)}
+    _test_dict_round_trip(obj, d)
+    # incorrect value types
+    for tup in [(), (0, 1)]:
+        with pytest.raises(ValueError, match=f'expected tuple length 1, got {len(tup)}'):
+            _ = DCTup1.from_dict({'tup': tup})
+    with pytest.raises(
+        FieldTypeValidationError,
+        match=r"field 'tup' of .* value .* does not match expected type tuple\[int\]",
+    ):
+        _ = DCTup1.from_dict({'tup': ('a',)})
+    assert DCTup1.from_dict({'tup': [1]}) == DCTup1((1,))
+    # length-2 heterogeneous tuple
+    @dataclass
+    class DCTup2(DictDataclass):
+        tup: tuple[int, str]
+    obj = DCTup2((1, 'a'))
+    d = {'tup': (1, 'a')}
+    _test_dict_round_trip(obj, d)
+    # incorrect value types
+    for tup in [(), (0,), (0, 'a', 2)]:
+        with pytest.raises(ValueError, match=f'expected tuple length 2, got {len(tup)}'):
+            _ = DCTup2.from_dict({'tup': tup})
+    for tup in [(1, 2), ('a', 'b'), (1.0, 'a')]:
+        with pytest.raises(
+            FieldTypeValidationError,
+            match=r"field 'tup' of .* value .* does not match expected type tuple\[int, str\]",
+        ):
+            _ = DCTup2.from_dict({'tup': tup})
+    assert DCTup2.from_dict({'tup': [1, 'a']}) == DCTup2((1, 'a'))
+    # homogeneous tuple of variable length
+    @dataclass
+    class DCTupVar(DictDataclass):
+        tup: tuple[int, ...]
+    for n in [0, 1, 5]:
+        tup = tuple(range(n))
+        obj = DCTupVar(tuple(range(n)))
+        d = {'tup': tup}
+        _test_dict_round_trip(obj, d)
+    # incorrect value types
+    for tup in [(1.0,), ('a',), (1, 2.0), (1, 'a')]:
+        with pytest.raises(
+            FieldTypeValidationError,
+            match=r"field 'tup' of .* value .* does not match expected type tuple\[int, \.\.\.\]",
+        ):
+            _ = DCTupVar.from_dict({'tup': tup})
+    for tup in [(), (0, 1, 2)]:
+        assert DCTupVar.from_dict({'tup': list(tup)}) == DCTupVar(tup)
+    # invalid tuple var syntax (type-checking error occurs in __init__)
+    @dataclass
+    class DCTupEllipsis(DictDataclass):
+        tup: tuple[...]  # type: ignore[misc]
+    for tup in [(), (0,), ('a',), (0, 1), (0, 'a')]:
+        with pytest.raises(
+            FieldTypeValidationError,
+            match=r"field 'tup' of .* value .* does not match expected type tuple\[\.\.\.\]",
+        ):
+            _ = DCTupEllipsis(tup)  # type: ignore[arg-type]
+
+class TestIterableABC:
+    """Tests DictDataclasses with an Iterable/Sequence/Collection ABC field."""
+
+    @pytest.mark.parametrize('cls', [DCIterable, DCSequence, DCCollection])
+    @pytest.mark.parametrize('xs', [(), [], (0,), [0], (0, 1), [0, 1]])
+    def test_sequence_value(self, cls: type, xs: Sequence[int]) -> None:
+        """Tests converting sequence values of the correct type."""
+        obj = cls(xs)
+        d = {'xs': xs}
+        _test_dict_round_trip(obj, d)
+
+    @pytest.mark.parametrize('cls', [DCIterable, DCSequence, DCCollection])
+    def test_range_value(self, cls: type[DictDataclass]) -> None:
+        """Tests converting a range value."""
+        xs = range(5)
+        obj = cls(xs)  # type: ignore[call-arg]
+        d = {'xs': xs}
+        assert obj.to_dict() == d
+        with pytest.raises(TypeError, match="'map' object cannot be interpreted as an integer"):
+            _ = cls.from_dict(d)
+
+    @pytest.mark.parametrize('cls', [DCIterable, DCSequence, DCCollection])
+    @pytest.mark.parametrize('xs', [{}, {0: 'a'}])
+    def test_dict_value(self, cls: type[DictDataclass], xs: dict[int, Any]) -> None:
+        """Tests converting a dict value."""
+        d = {'xs': xs}
+        if cls is DCSequence:
+            with raises_field_type_err(cls, 'xs', Sequence, xs):
+                _ = cls(xs)  # type: ignore[arg-type]
+            obj = None
+        else:
+            obj = cls(xs)  # type: ignore[call-arg]
+        if xs:
+            with pytest.raises(
+                TypeError,
+                match='[Cc]annot convert dictionary update sequence element #0 to a sequence',
+            ):
+                _ = cls.from_dict(d)
+        else:
+            if cls is DCSequence:
+                with raises_field_type_err(cls, 'xs', Sequence, xs):
+                    _ = cls.from_dict(d)
+            else:
+                assert obj is not None
+                _test_dict_round_trip(obj, d)
+
+    @pytest.mark.parametrize('cls', [DCIterable, DCSequence, DCCollection])
+    @pytest.mark.parametrize('xs', [set(), {0}, {0, 1}])
+    def test_set_value(self, cls: type[DictDataclass], xs: set[int]) -> None:
+        """Tests converting a set value."""
+        d = {'xs': xs}
+        if cls is DCSequence:
+            with raises_field_type_err(cls, 'xs', Sequence, xs):
+                _ = cls(xs)  # type: ignore[arg-type]
+            with raises_field_type_err(cls, 'xs', Sequence, xs):
+                _ = cls.from_dict(d)
+        else:
+            obj = cls(xs)  # type: ignore[call-arg]
+            _test_dict_round_trip(obj, d)
+
+    @pytest.mark.parametrize('cls', [DCIterable, DCSequence, DCCollection])
+    @pytest.mark.parametrize('xs', [('a',), ['a'], (1, 'a'), [1, 'a']])
+    def test_sequence_with_invalid_elements(self, cls: type[DictDataclass], xs: Sequence[Any]) -> None:
+        """Tests converting a sequence with elements of the incorrect type."""
+        d = {'xs': xs}
+        if cls is DCSequence:
+            with raises_field_type_err(cls, 'xs', Sequence, xs):
+                _ = cls(xs)
+            with raises_field_type_err(cls, 'xs', Sequence, xs):
+                _ = cls.from_dict(d)
+        else:
+            obj = cls(xs)  # type: ignore[call-arg]
+            _test_dict_round_trip(obj, d)
+
 
 @pytest.mark.parametrize('annotations', [False, True])
 @pytest.mark.parametrize('a', [3, 3.7, '3', '3.7'])
@@ -679,29 +894,29 @@ def test_alias() -> None:
     """Tests the 'alias' field setting for DictDataclass."""
     with pytest.raises(TypeError, match="duplicate field name or alias 'y'"):
         @dataclass
-        class DC(DictDataclass):
+        class DC1(DictDataclass):
             x: int = field(metadata={'alias': 'y'})
             y: int
     with pytest.raises(TypeError, match="duplicate field name or alias 'y'"):
         @dataclass
-        class DC(DictDataclass):
+        class DC2(DictDataclass):
             y: int
             x: int = field(metadata={'alias': 'y'})
     with pytest.raises(TypeError, match="duplicate field name or alias 'y'"):
         @dataclass
-        class DC(DictDataclass):
+        class DC3(DictDataclass):
             x1: int = field(metadata={'alias': 'y'})
             x2: int = field(metadata={'alias': 'y'})
     @dataclass
-    class DC(DictDataclass):
+    class DC4(DictDataclass):
         x: int = field(metadata={'alias': 'y'})
-    obj = DC(3)
-    assert obj == DC(x=3)
-    assert obj.to_dict() == {'y': 3}
-    assert DC.from_dict(obj.to_dict()) == obj
+    obj = DC4(4)
+    assert obj == DC4(x=4)
+    assert obj.to_dict() == {'y': 4}
+    assert DC4.from_dict(obj.to_dict()) == obj
     with pytest.raises(ValueError, match=re.escape("'x' field (alias 'y') is required")):
-        _ = DC.from_dict({'x': 4})
-    assert DC.from_dict({'x': 4, 'y': 3}) == obj
+        _ = DC4.from_dict({'x': 4})
+    assert DC4.from_dict({'x': 3, 'y': 4}) == obj
 
 def test_to_dict_alias() -> None:
     """Tests the 'to_dict_alias' field setting for DictDataclass."""

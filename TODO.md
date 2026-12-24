@@ -2,8 +2,6 @@
 
 # TODO
 
-- Check Line ~423 of `dict.py` (tuple types)
-
 ## Future
 
 - `alias` metadata field for dict conversion
