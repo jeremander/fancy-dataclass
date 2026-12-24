@@ -400,7 +400,7 @@ def _check_type(obj: Any, tp: TypeLike) -> None:
         raise TypeValidationError(tp, obj)
     try:
         _ = check_type(obj, tp, collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
-    except TypeCheckError as e:
+    except (IndexError, TypeCheckError) as e:
         raise TypeValidationError(tp, obj) from e
 
 def obj_class_name(obj: object) -> str:
